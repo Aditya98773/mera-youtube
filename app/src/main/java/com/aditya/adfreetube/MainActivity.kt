@@ -217,6 +217,9 @@ private fun App(stack: MutableList<Screen>, onRecover: (() -> Unit) -> Unit) {
     var playlistFor by remember { mutableStateOf<Video?>(null) }
     val focusManager = LocalFocusManager.current
 
+    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    LaunchedEffect(Unit) { com.aditya.adfreetube.update.Updater.dailyCheck(appContext) }
+
     // Reload Home whenever the profile changes (and on first start).
     LaunchedEffect(History.generation) { home.refresh() }
     onRecover {

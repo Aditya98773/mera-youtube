@@ -131,6 +131,7 @@ fun HomeScreen(model: HomeModel) {
     }
 
     Column(Modifier.fillMaxSize()) {
+        UpdateStrip()
         FeaturedBanner(model.featured)
         CompositionLocalProvider(LocalFocusedVideo provides { v: Video -> focused = v }) {
             LazyColumn(

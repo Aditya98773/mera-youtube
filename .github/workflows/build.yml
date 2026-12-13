@@ -1,0 +1,94 @@
+name: Build & publish Mera Youtube
+
+# Weekly rebuild with the newest NewPipeExtractor (YouTube fixes), plus every push to main.
+# A release (which the app's updater downloads) is only published when something actually changed.
+on:
+  schedule:
+    - cron: "30 2 * * 1"   # Mondays 08:00 IST
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Android SDK packages
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+
+      - name: Signing key (same key as the installed app, so updates keep user data)
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          test -n "$KEYSTORE_B64" || { echo "::error::Add the KEYSTORE_B64 secret"; exit 1; }
+          mkdir -p ~/.android
+          echo "$KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+
+      - name: Use the newest NewPipeExtractor
+        id: extractor
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest=$(gh api repos/TeamNewPipe/NewPipeExtractor/releases/latest --jq .tag_name)
+          current=$(grep -o 'NewPipeExtractor:v[0-9.]*' app/build.gradle.kts | cut -d: -f2)
+          echo "current=$current latest=$latest"
+          if [ -n "$latest" ] && [ "$latest" != "$current" ]; then
+            sed -i "s/NewPipeExtractor:$current/NewPipeExtractor:$latest/" app/build.gradle.kts
+            echo "bumped=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version=$(grep -o 'NewPipeExtractor:v[0-9.]*' app/build.gradle.kts | cut -d: -f2)" >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        run: ./gradlew :app:assembleRelease --no-daemon --console=plain
+
+      - name: Save the extractor bump
+        if: steps.extractor.outputs.bumped == 'true'
+        run: |
+          git config user.name "Mera Youtube bot"
+          git config user.email "actions@users.noreply.github.com"
+          git commit -am "Update NewPipeExtractor to ${{ steps.extractor.outputs.version }}"
+          git push
+
+      - name: Decide whether to publish
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          commit=$(git rev-parse --short HEAD)
+          prev=$(curl -sfL "https://github.com/${{ github.repository }}/releases/latest/download/update.json" || echo '{}')
+          prev_commit=$(echo "$prev" | jq -r '.commit // ""')
+          echo "previous release commit: '$prev_commit', now: '$commit'"
+          if [ "$prev_commit" = "$commit" ]; then echo "publish=false" >> "$GITHUB_OUTPUT"; else echo "publish=true" >> "$GITHUB_OUTPUT"; fi
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+      - name: Publish release
+        if: steps.decide.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          apk=app/build/outputs/apk/release/app-release.apk
+          badging=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | head -1)
+          code=$(echo "$badging" | sed -E "s/.*versionCode='([0-9]+)'.*/\1/")
+          name=$(echo "$badging" | sed -E "s/.*versionName='([^']+)'.*/\1/")
+          cp "$apk" mera-youtube.apk
+          notes="$(git log -1 --pretty=%s)"
+          jq -n --argjson code "$code" --arg name "$name" --arg notes "$notes" \
+                --arg commit "${{ steps.decide.outputs.commit }}" --arg extractor "${{ steps.extractor.outputs.version }}" \
+                '{versionCode:$code, versionName:$name, notes:$notes, commit:$commit, extractor:$extractor}' > update.json
+          cat update.json
+          gh release create "build-$code" mera-youtube.apk update.json \
+            --title "Mera Youtube $name" --notes "$notes (YouTube library ${{ steps.extractor.outputs.version }})" --latest

@@ -226,6 +226,7 @@ fun SettingsScreen() {
             }
         }
         item { PhonePageCard("Phone: send videos & import subscriptions", qrSize = 120.dp) }
+        item { UpdateSettings() }
         item {
             Setting("Video quality", "Highest quality to play by default") {
                 listOf(2160, 1440, 1080, 720, 480, 360).forEach { q ->
