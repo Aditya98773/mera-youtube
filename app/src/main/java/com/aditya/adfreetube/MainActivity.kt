@@ -94,7 +94,7 @@ sealed interface Screen {
     data object Main : Screen
     data class Channel(val url: String) : Screen
     data class Playlist(val url: String) : Screen
-    data class Player(val video: Video, val queue: List<Video> = emptyList()) : Screen
+    data class Player(val video: Video, val queue: List<Video> = emptyList(), val startMs: Long = 0) : Screen
     data class Shorts(val list: List<Video>, val index: Int) : Screen
     data object Profiles : Screen
     data class MyPlaylist(val id: String) : Screen
@@ -179,12 +179,14 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         com.aditya.adfreetube.remote.PhoneServer.start()
+        com.aditya.adfreetube.remote.Lounge.start()
         com.aditya.adfreetube.data.YouTube.fillMissingAvatars()
     }
 
     override fun onStop() {
         super.onStop()
         com.aditya.adfreetube.remote.PhoneServer.stop()
+        com.aditya.adfreetube.remote.Lounge.stop()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -253,7 +255,7 @@ private fun App(stack: MutableList<Screen>, onRecover: (() -> Unit) -> Unit) {
                     search.query = e.query
                     if (e.query.isNotBlank()) search.run(e.query)
                 }
-                is AppBus.Event.Play -> push(Screen.Player(e.video, e.queue))
+                is AppBus.Event.Play -> push(Screen.Player(e.video, e.queue, e.startMs))
                 AppBus.Event.Voice -> {}
             }
         }
@@ -328,7 +330,7 @@ private fun App(stack: MutableList<Screen>, onRecover: (() -> Unit) -> Unit) {
                 is Screen.Channel -> key(screen.url) { ChannelScreen(screen.url) }
                 is Screen.Playlist -> key(screen.url) { PlaylistScreen(screen.url) }
                 is Screen.Player -> key(screen.video.url) {
-                    PlayerScreen(screen.video, screen.queue, onExit = { if (stack.size > 1) stack.removeAt(stack.lastIndex) })
+                    PlayerScreen(screen.video, screen.queue, startMs = screen.startMs, onExit = { if (stack.size > 1) stack.removeAt(stack.lastIndex) })
                 }
                 is Screen.Shorts -> ShortsPlayer(screen.list, screen.index, onExit = { if (stack.size > 1) stack.removeAt(stack.lastIndex) })
                 Screen.Profiles -> ProfilePicker(onPicked = {

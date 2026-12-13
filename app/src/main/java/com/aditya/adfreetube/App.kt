@@ -20,6 +20,7 @@ class App : Application(), ImageLoaderFactory {
         NewPipe.init(OkHttpDownloader.instance, Localization("en", "IN"), ContentCountry("IN"))
         Profiles.init(this)
         History.init(this)
+        com.aditya.adfreetube.remote.Lounge.init(this)
     }
 
     /** Thumbnails: big memory + disk cache, quick crossfade, RGB565 to halve decode memory on TVs. */

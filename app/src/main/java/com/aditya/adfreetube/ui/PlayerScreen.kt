@@ -105,6 +105,8 @@ import com.aditya.adfreetube.data.formatViews
 import com.aditya.adfreetube.data.timeAgo
 import com.aditya.adfreetube.data.toVideos
 import com.aditya.adfreetube.player.StreamPicker
+import com.aditya.adfreetube.remote.Lounge
+import com.aditya.adfreetube.remote.PhoneServer
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
@@ -138,7 +140,7 @@ private data class Chapter(val title: String, val startMs: Long, val thumbnail: 
 @OptIn(UnstableApi::class)
 @kotlin.OptIn(ExperimentalComposeUiApi::class)
 @Composable
-fun PlayerScreen(video: Video, queue: List<Video>, onExit: () -> Unit) {
+fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: () -> Unit) {
     val url = video.url
     val context = LocalContext.current
     val nav = LocalNav.current
@@ -211,7 +213,7 @@ fun PlayerScreen(video: Video, queue: List<Video>, onExit: () -> Unit) {
         runCatching { YouTube.stream(url) }
             .onSuccess { si ->
                 info = si
-                load(si, History.resumePosition(url))
+                load(si, if (startMs > 0) startMs else History.resumePosition(url))
                 History.addWatched(
                     Video(
                         url, si.name, si.uploaderName.orEmpty(), si.thumbnails.best(), si.duration,
@@ -280,6 +282,38 @@ fun PlayerScreen(video: Video, queue: List<Video>, onExit: () -> Unit) {
         }
         for (s in (if (fromQueue) 3 else 8) downTo 1) { countdown = s; delay(1000) }
         playNext(upNext.first())
+    }
+
+    // Let a phone casting to us control this player and see its progress.
+    DisposableEffect(url) {
+        val id = PhoneServer.videoId(url).orEmpty()
+        val ctrl = object : Lounge.Controller {
+            override val videoId = id
+            override fun play() = player.play()
+            override fun pause() = player.pause()
+            override fun seekTo(ms: Long) = player.seekTo(ms)
+            override fun stop() = onExit()
+            override fun snapshot(): Triple<Int, Long, Long> {
+                val st = when {
+                    player.playbackState == Player.STATE_BUFFERING || player.playbackState == Player.STATE_IDLE -> 3
+                    player.playbackState == Player.STATE_ENDED -> 4
+                    player.isPlaying -> 1
+                    else -> 2
+                }
+                return Triple(st, player.currentPosition, player.duration.coerceAtLeast(0))
+            }
+        }
+        Lounge.controller = ctrl
+        val l = object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) = Lounge.reportState()
+            override fun onPlaybackStateChanged(playbackState: Int) = Lounge.reportState()
+            override fun onPositionDiscontinuity(o: Player.PositionInfo, n: Player.PositionInfo, reason: Int) = Lounge.reportState()
+        }
+        player.addListener(l)
+        onDispose {
+            player.removeListener(l)
+            if (Lounge.controller === ctrl) Lounge.controller = null
+        }
     }
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
