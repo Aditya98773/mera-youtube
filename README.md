@@ -2,22 +2,19 @@
 
 Ad-free YouTube for Android TV / Google TV.
 
-Personal-use TV app. No ads, no Google account, no tracking. Your history stays on the TV.
+## What's in version 2
 
-- **No ads**: videos are fetched directly with [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor), so YouTube's ad system is never involved.
-- **Sponsor skipping**: [SponsorBlock](https://sponsor.ajay.app) auto-skips sponsor reads, self-promo, "like & subscribe" reminders, intros and outros.
-- YouTube TV look & feel: side menu (Search, Home, Shorts, Subscriptions, Library, Settings), topic chips, shelves with channel avatars, views and upload time, YouTube-style "pivot" scrolling where the focused row/card glides to a fixed spot.
-- Fast: videos start loading while you hover a card, thumbnails are disk-cached, rows appear as they load, and lists keep loading as you scroll.
-- Home rows: Continue watching (red progress bars), subscriptions, "Because you watched…", Shorts, recent searches, Watch later, Gaming, Live, Podcasts.
-- **Shorts**: vertical player, ↑/↓ to swipe, likes, subscribe; Shorts shelf on Home and a Shorts tab.
-- **Playlists**: in search results and channel pages; Play all (queue), Save playlist.
-- **Watch later / Liked videos / History** in Library. Hold OK on any video for a menu (Watch later, Like, Go to channel, Remove from history).
-- Channel pages with Videos / Shorts / Live / Playlists tabs. Local subscriptions (no Google account).
-- YouTube TV style search: built-in on-screen keyboard (no system keyboard covering the screen), live suggestions and results as you type, voice, channels + playlists mixed into the results.
-- Player: YouTube-style controls, red seek bar with SponsorBlock segments in green, quality + playback speed menu, captions, like, Watch later, description panel, resume where you left off, Up next / queue and autoplay countdown.
-- Remote: OK = play/pause, ←/→ = seek 10s (hold to scrub faster), ↓ = controls / related videos, Back = hide controls → side menu → exit, → from the side menu jumps back to content.
-
-Note: some TV chips (e.g. Realtek) can't decode vertical video taller than 1088px, so Shorts play at 480p on them; normal videos play up to 1080p/4K.
+- **Family profiles** ("Who's watching?"): separate Home, history, subscriptions, playlists and recommendations.
+- **YouTube TV-style Home**: big featured banner for the highlighted video, YouTube TV-size cards; rows for Continue watching, Recommended for you, subscriptions, Shorts, Because you watched…, Trending music, gaming, live.
+- **Recommended for you** without a Google account: built from each profile's history, likes and subscriptions (India, Hindi + English).
+- **Explore**: Trending, Music, Movies, Gaming, News, Live, Comedy, Sports, Podcasts, Technology.
+- **Watch page**: Up next + autoplay card, chapters (marks on the seek bar + Chapters list), preview pictures while skipping, audio-only mode, save to your own playlists, quality/speed, captions, SponsorBlock.
+- **My playlists**: make your own playlists on the TV (hold OK on a video → Save to playlist).
+- **Search**: on-screen keyboard, live suggestions, voice search (fixed), remote mic/search button, Google Assistant "search on Mera Youtube".
+- **Phone page** (`http://<tv-ip>:8765`, QR code in Settings): send a YouTube link to play on the TV, and import your subscriptions from Google Takeout (`subscriptions.csv`).
+- **Cast from phone**: YouTube app → Settings → Watch on TV → Enter TV code (shown in Settings). Then choose "Mera Youtube" in the phone's Cast list. Unofficial; works while the app is open.
+- **Updates**: GitHub Actions rebuilds every Monday with the newest YouTube library and publishes a release; the app checks daily and shows "Update available → Install". Settings → About & updates → Check for updates.
+- Crash reports are saved to `/sdcard/Android/data/com.aditya.adfreetube/files/crash.txt`.
 
 ## Install on your TV
 
@@ -47,6 +44,10 @@ The app shows up as **Mera Youtube** in the TV's app row.
 ## Backup
 
 Back up this whole `AdFreeTube` folder. `signing/debug.keystore` is a copy of `~/.android/debug.keystore`, the key the installed app is signed with. Updates only install over the existing app (keeping history, subscriptions and settings) if they're signed with this same key. On a new Mac, copy it back to `~/.android/debug.keystore` before building.
+
+## Updates via GitHub
+
+`.github/workflows/build.yml` builds on every push and every Monday, bumps NewPipeExtractor to its latest release, and publishes `mera-youtube.apk` + `update.json` as the latest GitHub release when something changed. It needs one secret, `KEYSTORE_B64` (base64 of `signing/debug.keystore`), so updates are signed with the same key as the installed app. The app reads `https://github.com/<UPDATE_REPO>/releases/latest/download/update.json` (`UPDATE_REPO` is set in `app/build.gradle.kts`).
 
 ## Build
 
