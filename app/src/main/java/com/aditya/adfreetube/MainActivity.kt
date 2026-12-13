@@ -176,6 +176,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        com.aditya.adfreetube.remote.PhoneServer.start()
+        com.aditya.adfreetube.data.YouTube.fillMissingAvatars()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        com.aditya.adfreetube.remote.PhoneServer.stop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIntent(intent)

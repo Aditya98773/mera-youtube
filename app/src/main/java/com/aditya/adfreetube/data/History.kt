@@ -181,6 +181,8 @@ object History {
         val fresh = channels.distinctBy { it.url }.filter { it.url !in known }
         subscriptions.addAll(fresh)
         saveSubscriptions()
+        Recommender.invalidate()
+        YouTube.fillMissingAvatars()
         return fresh.size
     }
 

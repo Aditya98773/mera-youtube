@@ -102,7 +102,18 @@ fun SubscriptionsScreen() {
             .fold({ Load.Ready(it) }, { Load.Failed(it.message ?: it.toString()) })
     }
     if (subs.isEmpty()) {
-        CenterMessage("No subscriptions yet.\nOpen a video or channel and press Subscribe — it's stored only on this TV.")
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
+            Text(
+                "No subscriptions yet",
+                color = BrandText, fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(start = ContentStart, bottom = 6.dp),
+            )
+            Text(
+                "Press Subscribe on any video or channel, or bring in all your YouTube subscriptions at once:",
+                color = SubText, fontSize = 13.sp, modifier = Modifier.padding(start = ContentStart, bottom = 14.dp),
+            )
+            PhonePageCard("Import your YouTube subscriptions")
+        }
         return
     }
     LazyColumn(
@@ -207,6 +218,14 @@ fun SettingsScreen() {
         verticalArrangement = Arrangement.spacedBy(28.dp),
     ) {
         item { SectionTitle("Settings") }
+        item {
+            Column(Modifier.padding(start = ContentStart, end = 32.dp)) {
+                Text("Profiles", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                Text("Each person gets their own Home, history, subscriptions and playlists", fontSize = 12.sp, color = SubText, modifier = Modifier.padding(bottom = 10.dp))
+                ProfilesSettings()
+            }
+        }
+        item { PhonePageCard("Phone: send videos & import subscriptions", qrSize = 120.dp) }
         item {
             Setting("Video quality", "Highest quality to play by default") {
                 listOf(2160, 1440, 1080, 720, 480, 360).forEach { q ->

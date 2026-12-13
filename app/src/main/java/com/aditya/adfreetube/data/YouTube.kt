@@ -278,6 +278,27 @@ object YouTube {
 
     // ---------------------------------------------------------------- Subscriptions & Shorts
 
+    private var avatarJob: kotlinx.coroutines.Job? = null
+
+    /** Imported subscriptions have no picture yet; fetch them quietly, a few at a time. */
+    fun fillMissingAvatars() {
+        if (avatarJob?.isActive == true) return
+        avatarJob = bg.launch {
+            val gate = Semaphore(2)
+            coroutineScope {
+                History.subscriptions.filter { it.avatar == null }.take(150).map { ch ->
+                    async {
+                        gate.withPermit {
+                            runCatching { ChannelInfo.getInfo(service, ch.url).avatars.best(176) }.getOrNull()?.let { url ->
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { History.updateChannelAvatar(ch.url, url) }
+                            }
+                        }
+                    }
+                }.awaitAll()
+            }
+        }
+    }
+
     private var feedCache: Triple<List<String>, Long, List<Video>>? = null
 
     /** Newest uploads from subscribed channels, via their lightweight RSS feeds. Cached for 10 minutes. */
