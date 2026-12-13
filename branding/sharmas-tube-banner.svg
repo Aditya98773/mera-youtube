@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 225">
+  <!-- TV banner: just the logo, as large as the tile allows, no text. Edges feathered into the logo's own dark background. -->
+  <defs>
+    <filter id="feather" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="6"/></filter>
+    <mask id="fade" maskUnits="userSpaceOnUse" x="0" y="0" width="400" height="225">
+      <rect x="96" y="6" width="208" height="213" rx="24" fill="#fff" filter="url(#feather)"/>
+    </mask>
+  </defs>
+  <rect width="400" height="225" fill="#0A0A0B"/>
+  <g mask="url(#fade)">
+    <svg x="87.5" y="0" width="225" height="225" viewBox="100 100 1054 1054">
+      <image href="sharmas-tube-logo.png" width="1254" height="1254"/>
+    </svg>
+  </g>
+</svg>

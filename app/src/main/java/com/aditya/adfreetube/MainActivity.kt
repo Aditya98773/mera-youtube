@@ -1,0 +1,305 @@
+package com.aditya.adfreetube
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Surface
+import androidx.tv.material3.Text
+import coil.compose.AsyncImage
+import com.aditya.adfreetube.data.History
+import com.aditya.adfreetube.data.Video
+import com.aditya.adfreetube.ui.Bg
+import com.aditya.adfreetube.ui.ChannelScreen
+import com.aditya.adfreetube.ui.Chip
+import com.aditya.adfreetube.ui.HomeModel
+import com.aditya.adfreetube.ui.HomeScreen
+import com.aditya.adfreetube.ui.LibraryScreen
+import com.aditya.adfreetube.ui.LocalNav
+import com.aditya.adfreetube.ui.LocalVideoMenu
+import com.aditya.adfreetube.ui.Nav
+import com.aditya.adfreetube.ui.NavRail
+import com.aditya.adfreetube.ui.PlayerScreen
+import com.aditya.adfreetube.ui.PlaylistScreen
+import com.aditya.adfreetube.ui.SearchScreen
+import com.aditya.adfreetube.ui.SearchState
+import com.aditya.adfreetube.ui.SettingsScreen
+import com.aditya.adfreetube.ui.ShortsPlayer
+import com.aditya.adfreetube.ui.ShortsTab
+import com.aditya.adfreetube.ui.SubText
+import com.aditya.adfreetube.ui.SubscriptionsScreen
+import com.aditya.adfreetube.ui.Tab
+import com.aditya.adfreetube.ui.TvColors
+import com.aditya.adfreetube.ui.rememberPivotSpec
+
+sealed interface Screen {
+    data object Main : Screen
+    data class Channel(val url: String) : Screen
+    data class Playlist(val url: String) : Screen
+    data class Player(val video: Video, val queue: List<Video> = emptyList()) : Screen
+    data class Shorts(val list: List<Video>, val index: Int) : Screen
+}
+
+class MainActivity : ComponentActivity() {
+    private val stack = mutableStateListOf<Screen>(Screen.Main)
+
+    /** Set from Compose: whether anything is focused, and how to recover if not. */
+    var anythingFocused = true
+    var recoverFocus: () -> Unit = {}
+
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        val dpad = event.keyCode in android.view.KeyEvent.KEYCODE_DPAD_UP..android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
+            event.keyCode == android.view.KeyEvent.KEYCODE_ENTER
+        if (dpad && !anythingFocused) {
+            if (event.action == android.view.KeyEvent.ACTION_DOWN) recoverFocus()
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        // Mera Youtube splash (brand mark + wordmark on #101010) until the first frame is ready.
+        installSplashScreen()
+        super.onCreate(savedInstanceState)
+        handleIntent(intent)
+        setContent {
+            MaterialTheme(colorScheme = TvColors) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(Bg)
+                        .onFocusChanged { anythingFocused = it.hasFocus }
+                        .focusGroup()
+                ) {
+                    App(stack, onRecover = { recoverFocus = it })
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        val url = intent?.dataString ?: return
+        stack.add(Screen.Player(Video(url, "", "", null, -1)))
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
+@Composable
+private fun App(stack: MutableList<Screen>, onRecover: (() -> Unit) -> Unit) {
+    val scope = rememberCoroutineScope()
+    val home = remember { HomeModel(scope) }
+    val search = remember { SearchState(scope) }
+    var tab by remember { mutableStateOf(Tab.Home) }
+    var railFocused by remember { mutableStateOf(false) }
+    val railRequester = remember { FocusRequester() }
+    val contentRequester = remember { FocusRequester() }
+    var menuFor by remember { mutableStateOf<Video?>(null) }
+    val focusManager = LocalFocusManager.current
+
+    LaunchedEffect(Unit) { home.refresh() }
+    onRecover {
+        if (stack.last() == Screen.Main) runCatching { railRequester.requestFocus() }
+        else focusManager.moveFocus(FocusDirection.Enter).let { if (!it) focusManager.moveFocus(FocusDirection.Next) }
+    }
+
+    fun push(s: Screen) {
+        // Opening a video from inside a player replaces it instead of stacking players
+        if (stack.lastOrNull() is Screen.Player && (s is Screen.Player || s is Screen.Channel)) stack.removeAt(stack.lastIndex)
+        stack.add(s)
+    }
+
+    val nav = remember {
+        Nav(
+            play = { v, queue -> push(Screen.Player(v, queue)) },
+            shorts = { list, i -> push(Screen.Shorts(list, i)) },
+            channel = { push(Screen.Channel(it)) },
+            playlist = { push(Screen.Playlist(it)) },
+        )
+    }
+
+    if (stack.size > 1) BackHandler { stack.removeAt(stack.lastIndex) }
+
+    CompositionLocalProvider(
+        LocalNav provides nav,
+        LocalVideoMenu provides { v -> menuFor = v },
+        // YouTube-style vertical scrolling: the focused row glides to a fixed spot near the top.
+        LocalBringIntoViewSpec provides rememberPivotSpec(64.dp),
+    ) {
+        AnimatedContent(
+            targetState = stack.last(),
+            transitionSpec = {
+                fadeIn(tween(160)) togetherWith fadeOut(tween(90))
+            },
+            contentKey = { s ->
+                when (s) {
+                    Screen.Main -> "main"
+                    is Screen.Channel -> "c:" + s.url
+                    is Screen.Playlist -> "p:" + s.url
+                    is Screen.Player -> "v:" + s.video.url
+                    is Screen.Shorts -> "s"
+                }
+            },
+            label = "screens",
+        ) { screen ->
+            when (screen) {
+                Screen.Main -> {
+                    // Back from content goes to the side menu; Back from the menu returns Home, then exits.
+                    BackHandler(enabled = stack.size == 1 && (!railFocused || tab != Tab.Home)) {
+                        if (!railFocused) runCatching { railRequester.requestFocus() } else tab = Tab.Home
+                    }
+                    Box(Modifier.fillMaxSize()) {
+                        AnimatedContent(
+                            modifier = Modifier.fillMaxSize().focusRequester(contentRequester).focusRestorer().focusGroup(),
+                            targetState = tab,
+                            transitionSpec = { fadeIn(tween(140)) togetherWith fadeOut(tween(80)) },
+                            label = "tabs",
+                        ) { t ->
+                            when (t) {
+                                Tab.Home -> HomeScreen(home)
+                                Tab.Shorts -> ShortsTab()
+                                Tab.Search -> SearchScreen(search)
+                                Tab.Subscriptions -> SubscriptionsScreen()
+                                Tab.Library -> LibraryScreen()
+                                Tab.Settings -> SettingsScreen()
+                            }
+                        }
+                        NavRail(
+                            selected = tab,
+                            onSelect = {
+                                if (it == Tab.Home && tab == Tab.Home) home.refresh()
+                                tab = it
+                            },
+                            selectedRequester = railRequester,
+                            onRailFocus = { railFocused = it },
+                            onRight = {
+                                // Back into the content, onto the item that was focused before opening the menu.
+                                runCatching { contentRequester.requestFocus() }
+                                if (railFocused) focusManager.moveFocus(FocusDirection.Right)
+                            },
+                        )
+                    }
+                }
+                is Screen.Channel -> key(screen.url) { ChannelScreen(screen.url) }
+                is Screen.Playlist -> key(screen.url) { PlaylistScreen(screen.url) }
+                is Screen.Player -> key(screen.video.url) {
+                    PlayerScreen(screen.video, screen.queue, onExit = { if (stack.size > 1) stack.removeAt(stack.lastIndex) })
+                }
+                is Screen.Shorts -> ShortsPlayer(screen.list, screen.index, onExit = { if (stack.size > 1) stack.removeAt(stack.lastIndex) })
+            }
+        }
+
+        menuFor?.let { v -> VideoMenu(v, onDismiss = { menuFor = null }, nav = nav) }
+    }
+}
+
+/** Hold OK on a video: Play, Watch later, Go to channel, Remove from history — like YouTube's "⋮" menu. */
+@Composable
+private fun VideoMenu(v: Video, onDismiss: () -> Unit, nav: Nav) {
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .width(380.dp)
+                .background(Color(0xFF212121), RoundedCornerShape(14.dp))
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 10.dp)) {
+                AsyncImage(
+                    v.thumbnail, null, contentScale = ContentScale.Crop,
+                    modifier = Modifier.width(120.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)).background(Chip),
+                )
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text(v.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(v.channel, color = SubText, fontSize = 12.sp, maxLines = 1)
+                }
+            }
+            MenuRow("Play", Modifier.focusRequester(first)) { onDismiss(); nav.open(v) }
+            val later = v.url in History.watchLater
+            MenuRow(if (later) "Remove from Watch later" else "Save to Watch later") { History.watchLater.toggle(v); onDismiss() }
+            val liked = v.url in History.liked
+            MenuRow(if (liked) "Remove from Liked videos" else "Like") { History.liked.toggle(v); onDismiss() }
+            v.channelUrl?.takeIf { it.isNotBlank() }?.let { url ->
+                MenuRow("Go to channel") { onDismiss(); nav.channel(url) }
+            }
+            if (v.url in History.history) {
+                MenuRow("Remove from watch history") { History.history.remove(v.url); onDismiss() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MenuRow(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth(),
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(8.dp)),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = Color.Transparent,
+            contentColor = Color.White,
+            focusedContainerColor = Color.White,
+            focusedContentColor = Color.Black,
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+    ) {
+        Text(text, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+    }
+}

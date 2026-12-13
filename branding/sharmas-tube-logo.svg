@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 190">
+  <rect width="400" height="190" rx="24" fill="#101010"/>
+  <rect x="156" y="10" width="88" height="60"
+        rx="17" fill="#FF3030"/>
+  <path d="M191 24 L219 40 L191 56 Z" fill="#FFFFFF"/>
+  <text x="200" y="125"
+        font-family="Arial, sans-serif"
+        font-size="40"
+        font-weight="bold"
+        text-anchor="middle"
+        fill="#FFFFFF">Sharma's<tspan fill="#FF3030"> Tube</tspan></text>
+  <text x="200" y="155"
+        font-family="Arial, sans-serif"
+        font-size="13"
+        text-anchor="middle"
+        letter-spacing="3"
+        fill="#AAAAAA">JUST WATCH. NO ADS.</text>
+</svg>
