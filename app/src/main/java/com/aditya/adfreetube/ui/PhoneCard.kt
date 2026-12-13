@@ -52,7 +52,7 @@ fun PhonePageCard(title: String = "Use your phone", qrSize: Dp = 150.dp) {
             Text(title, color = BrandText, fontSize = 17.sp, fontWeight = FontWeight.Bold)
             Text("Scan with your phone's camera, or open:", color = SubText, fontSize = 13.sp)
             Text(address, color = BrandRed, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            Text("• Send a YouTube link to play here\n• Import your YouTube subscriptions (Google Takeout)", color = SubText, fontSize = 12.sp, lineHeight = 18.sp)
+            Text("• Search by typing or speaking on your phone\n• Send a YouTube link to play here\n• Import your YouTube subscriptions (Google Takeout)", color = SubText, fontSize = 12.sp, lineHeight = 18.sp)
             Text("Phone and TV must be on the same Wi-Fi, and Mera Youtube must be open.", color = androidx.compose.ui.graphics.Color(0x88FFFFFF), fontSize = 11.sp)
         }
     }

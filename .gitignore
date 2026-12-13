@@ -9,3 +9,4 @@ signing/
 .idea/
 *.iml
 branding/.render.html
+shots/

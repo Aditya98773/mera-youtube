@@ -35,6 +35,15 @@ class PhoneServer private constructor() : NanoHTTPD(PORT) {
                     html(page("Playing on the TV ✓"))
                 }
             }
+            session.method == Method.POST && session.uri == "/search" -> {
+                val q = form(session)["q"].orEmpty().trim().take(120)
+                if (q.isEmpty()) {
+                    html(page())
+                } else {
+                    onMain { AppBus.send(AppBus.Event.Search(q)) }
+                    html(page("Showing results for \"$q\" on the TV ✓"))
+                }
+            }
             session.method == Method.POST && session.uri == "/import" -> {
                 val files = HashMap<String, String>()
                 session.parseBody(files)
@@ -84,6 +93,10 @@ ol{color:#bbb;font-size:14px;padding-left:20px;line-height:1.6}
 </style></head><body><main>
 <h1>Mera <span>Youtube</span></h1><div class=tag>JUST WATCH. NO ADS.</div>
 $note
+<div class=card><h2>🔍 Search on TV</h2>
+<p>Type, or tap the 🎤 on your phone's keyboard and speak.</p>
+<form method=post action=/search><input name=q placeholder="e.g. oggy and the cockroaches" autocomplete=off required autofocus>
+<button>Search on TV</button></form></div>
 <div class=card><h2>▶ Play on TV</h2>
 <p>Paste a YouTube link (YouTube app → Share → Copy link).</p>
 <form method=post action=/play><input name=url placeholder="https://youtu.be/..." autocomplete=off required>

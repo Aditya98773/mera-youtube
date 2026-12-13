@@ -115,14 +115,34 @@ class MainActivity : ComponentActivity() {
      * runs as another app, and on low-memory TVs Android may recreate (or even restart) this app
      * meanwhile; an Activity-level launcher still receives the result afterwards.
      */
+    private val voicePrefs by lazy { getSharedPreferences("voice", MODE_PRIVATE) }
+
     private val voiceLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        voicePrefs.edit().putBoolean("pending", false).apply()
         val text = runCatching {
             res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
         }.getOrNull()?.trim()
         if (!text.isNullOrEmpty()) AppBus.send(AppBus.Event.Search(text))
     }
 
+    /**
+     * Google's on-device speech model ("com.google.android.tts") crashes with an illegal-instruction
+     * error on 32-bit-only TV chips (seen on a Realtek RTD2841A Acer Google TV).
+     */
+    private fun speechEngineKnownBroken(): Boolean {
+        val only32bit = android.os.Build.SUPPORTED_64_BIT_ABIS.isEmpty()
+        val engine = android.provider.Settings.Secure.getString(contentResolver, "voice_recognition_service").orEmpty()
+        return only32bit && engine.startsWith("com.google.android.tts/")
+    }
+
     fun startVoiceSearch() {
+        // On some TVs Google's speech engine itself crashes (and takes this app down with it). If the
+        // last voice search never came back, use the phone instead of opening it again.
+        if (voicePrefs.getBoolean("broken", false) || speechEngineKnownBroken()) {
+            AppBus.send(AppBus.Event.Voice)
+            return
+        }
+        voicePrefs.edit().putBoolean("pending", true).commit()
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_PROMPT, "Search Mera Youtube")
@@ -131,8 +151,8 @@ class MainActivity : ComponentActivity() {
             voiceLauncher.launch(intent)
         } catch (e: Exception) {
             // No recognizer, or the TV refused to start it: fall back to the on-screen keyboard.
-            Toast.makeText(this, "Voice search isn't available right now. Use the keyboard instead.", Toast.LENGTH_LONG).show()
-            AppBus.send(AppBus.Event.Search(""))
+            voicePrefs.edit().putBoolean("pending", false).putBoolean("broken", true).apply()
+            AppBus.send(AppBus.Event.Voice)
         }
     }
 
@@ -160,6 +180,9 @@ class MainActivity : ComponentActivity() {
         // Mera Youtube splash (brand mark + wordmark on #101010) until the first frame is ready.
         installSplashScreen()
         super.onCreate(savedInstanceState)
+        if (voicePrefs.getBoolean("pending", false)) {
+            voicePrefs.edit().putBoolean("pending", false).putBoolean("broken", true).apply()
+        }
         handleIntent(intent)
         setContent {
             MaterialTheme(colorScheme = TvColors) {
@@ -217,6 +240,7 @@ private fun App(stack: MutableList<Screen>, onRecover: (() -> Unit) -> Unit) {
     val contentRequester = remember { FocusRequester() }
     var menuFor by remember { mutableStateOf<Video?>(null) }
     var playlistFor by remember { mutableStateOf<Video?>(null) }
+    var voiceHelp by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
 
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
@@ -256,7 +280,7 @@ private fun App(stack: MutableList<Screen>, onRecover: (() -> Unit) -> Unit) {
                     if (e.query.isNotBlank()) search.run(e.query)
                 }
                 is AppBus.Event.Play -> push(Screen.Player(e.video, e.queue, e.startMs))
-                AppBus.Event.Voice -> {}
+                AppBus.Event.Voice -> voiceHelp = true
             }
         }
     }
@@ -343,6 +367,26 @@ private fun App(stack: MutableList<Screen>, onRecover: (() -> Unit) -> Unit) {
 
         menuFor?.let { v -> VideoMenu(v, onDismiss = { menuFor = null }, nav = nav, onSaveToPlaylist = { menuFor = null; playlistFor = it }) }
         playlistFor?.let { v -> SaveToPlaylistDialog(v, onDismiss = { playlistFor = null }) }
+        if (voiceHelp) {
+            Dialog(onDismissRequest = { voiceHelp = false }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+                val ok = remember { FocusRequester() }
+                LaunchedEffect(Unit) { runCatching { ok.requestFocus() } }
+                Column(Modifier.background(Color(0xFF1C1C1C), RoundedCornerShape(16.dp)).padding(vertical = 20.dp)) {
+                    Text(
+                        "This TV's speech engine doesn't work with apps, so use your phone's voice instead:",
+                        color = Color.White, fontSize = 15.sp, modifier = Modifier.padding(start = 88.dp, end = 32.dp, bottom = 12.dp),
+                    )
+                    com.aditya.adfreetube.ui.PhonePageCard("Search by voice from your phone")
+                    Text(
+                        "On the page, tap 🎤 on your phone's keyboard, speak, and press Search on TV.",
+                        color = com.aditya.adfreetube.ui.SubText, fontSize = 12.sp, modifier = Modifier.padding(start = 88.dp, top = 10.dp),
+                    )
+                    Row(Modifier.padding(start = 88.dp, top = 12.dp)) {
+                        com.aditya.adfreetube.ui.Pill("OK", true, { voiceHelp = false }, Modifier.focusRequester(ok))
+                    }
+                }
+            }
+        }
     }
 }
 
