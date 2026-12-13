@@ -28,6 +28,10 @@ import org.schabi.newpipe.extractor.search.SearchInfo
 import org.schabi.newpipe.extractor.stream.StreamInfo
 
 const val CONTINUE_WATCHING = "Continue watching"
+const val RECOMMENDED = "Recommended for you"
+
+/** Explore tab categories. */
+val EXPLORE_CATEGORIES = listOf("Trending", "Music", "Movies", "Gaming", "News", "Live", "Comedy", "Sports", "Podcasts", "Technology")
 
 /** Topic chips shown at the top of Home, like the YouTube TV app. */
 val HOME_CHIPS = listOf("All", "Music", "Gaming", "Live", "News", "Comedy", "Sports", "Technology", "Cooking", "Podcasts")
@@ -58,7 +62,7 @@ val Work = java.util.concurrent.Executors.newFixedThreadPool(6) { r ->
 
 object YouTube {
     private val service get() = ServiceList.YouTube
-    private val DEFAULT_TOPICS = listOf("trending music", "technology", "comedy", "news")
+    private val DEFAULT_TOPICS = listOf("hindi comedy", "bollywood songs", "technology hindi", "hindi news")
     private val SHORTS_SEEDS = listOf(
         "https://www.youtube.com/@MrBeast",
         "https://www.youtube.com/@ZachKing",
@@ -110,8 +114,8 @@ object YouTube {
     // ---------------------------------------------------------------- Home
 
     /**
-     * Home "All" tab. Every row loads in parallel and the list is re-emitted as each one
-     * arrives, so the first rows show up in a couple of seconds instead of waiting for all.
+     * Home rows, YouTube-style. Every row loads in parallel and the list is re-emitted as each one
+     * arrives (in a fixed order), so the first rows show up in a couple of seconds.
      */
     fun homeRows(): Flow<List<VideoRow>> = channelFlow {
         val history = History.watched()
@@ -119,27 +123,22 @@ object YouTube {
 
         val unfinished = history.filter { !it.isShort && (History.progress[it.url] ?: 0f) in 0.01f..0.95f }
         if (unfinished.isNotEmpty()) sources += { VideoRow(CONTINUE_WATCHING, unfinished) }
+        sources += { VideoRow(RECOMMENDED, Recommender.recommended().take(40)) }
         if (History.subscriptions.isNotEmpty()) {
-            sources += { VideoRow("Latest from your subscriptions", subscriptionFeed(limitChannels = 15).take(30)) }
-        }
-        val longHistory = history.filterNot { it.isShort }
-        longHistory.take(1).forEach { v ->
-            sources += { VideoRow("Because you watched ${v.title}", stream(v.url).relatedItems.toVideos()) }
+            sources += { VideoRow("Latest from your subscriptions", subscriptionFeed(limitChannels = 25).take(30)) }
         }
         sources += { VideoRow("Shorts", shortsFeed().take(20), shorts = true) }
-        History.recentSearches().take(3).ifEmpty { DEFAULT_TOPICS }.forEach { q ->
+        val longHistory = history.filterNot { it.isShort }.distinctBy { it.channel }
+        longHistory.take(2).forEach { v ->
+            sources += { VideoRow("Because you watched ${v.title}", stream(v.url).relatedItems.toVideos()) }
+        }
+        sources += { VideoRow("Trending music", explore("Music").items) }
+        if (History.watchLater.items.isNotEmpty()) sources += { VideoRow("Watch later", History.watchLater.items.toList()) }
+        History.recentSearches().take(2).ifEmpty { DEFAULT_TOPICS.take(2) }.forEach { q ->
             sources += { VideoRow(q.replaceFirstChar { it.uppercase() }, search(q).items) }
         }
-        if (History.watchLater.items.isNotEmpty()) sources += { VideoRow("Watch later", History.watchLater.items.toList()) }
-        val kioskList = service.kioskList
-        kioskList.availableKiosks.forEach { id ->
-            sources += {
-                val ex = kioskList.getExtractorById(id, null)
-                ex.fetchPage()
-                val title = runCatching { ex.name }.getOrNull()?.takeIf { it.isNotBlank() } ?: prettyKioskName(id)
-                VideoRow(title, ex.initialPage.items.toVideos())
-            }
-        }
+        sources += { VideoRow("Trending in gaming", explore("Gaming").items) }
+        sources += { VideoRow("Live now", explore("Live").items) }
 
         val results = arrayOfNulls<VideoRow>(sources.size)
         val lock = Mutex()
@@ -154,15 +153,30 @@ object YouTube {
         }
     }
 
-    /** Content for a Home chip other than "All". */
-    suspend fun chip(name: String): Paged<Video> = withContext(Work) {
-        when (name) {
-            "Live" -> kiosk("live") ?: search("live now")
-            "Podcasts" -> kiosk("trending_podcasts_episodes") ?: search("podcast")
-            "Gaming" -> kiosk("trending_gaming") ?: search("gaming")
-            else -> search(name)
+    private val exploreCache = mutableMapOf<String, Pair<Long, Paged<Video>>>()
+
+    /** Explore tab categories (India, Hindi + English). Cached for 20 minutes. */
+    suspend fun explore(category: String): Paged<Video> = withContext(Work) {
+        exploreCache[category]?.let { (at, page) -> if (System.currentTimeMillis() - at < 20 * 60_000) return@withContext page }
+        val page = when (category) {
+            "Trending" -> search("trending india today")
+            "Music" -> search("new hindi songs")
+            "Movies" -> search("hindi full movie")
+            "Gaming" -> kiosk("trending_gaming") ?: search("gaming hindi")
+            "News" -> search("hindi news today")
+            "Live" -> kiosk("live") ?: search("live now india")
+            "Comedy" -> search("hindi comedy")
+            "Sports" -> search("cricket highlights")
+            "Podcasts" -> kiosk("trending_podcasts_episodes") ?: search("hindi podcast")
+            "Technology" -> search("technology hindi")
+            else -> search(category)
         }
+        exploreCache[category] = System.currentTimeMillis() to page
+        page
     }
+
+    /** Content for a Home chip other than "All". */
+    suspend fun chip(name: String): Paged<Video> = explore(name)
 
     private fun kiosk(id: String): Paged<Video>? = runCatching {
         val ex = service.kioskList.getExtractorById(id, null)

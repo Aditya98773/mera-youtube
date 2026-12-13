@@ -1,6 +1,35 @@
 package com.aditya.adfreetube.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
+import androidx.tv.material3.Text
+import coil.compose.AsyncImage
+import com.aditya.adfreetube.data.formatDuration
+import com.aditya.adfreetube.data.formatViews
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
@@ -17,7 +46,6 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.unit.dp
-import com.aditya.adfreetube.data.HOME_CHIPS
 import com.aditya.adfreetube.data.Video
 import com.aditya.adfreetube.data.VideoRow
 import com.aditya.adfreetube.data.YouTube
@@ -37,6 +65,7 @@ class Nav(
     val shorts: (list: List<Video>, index: Int) -> Unit,
     val channel: (url: String) -> Unit,
     val playlist: (url: String) -> Unit,
+    val myPlaylist: (id: String) -> Unit = {},
 ) {
     /** Opens a video from a list: Shorts open the vertical Shorts player, everything else the normal player. */
     fun open(video: Video, context: List<Video> = emptyList()) {
@@ -53,41 +82,36 @@ val LocalNav = staticCompositionLocalOf<Nav> { error("Nav not provided") }
 
 /** Survives navigating into the player and back. */
 class HomeModel(val scope: CoroutineScope) {
-    var chip by mutableStateOf(HOME_CHIPS.first())
     var rows by mutableStateOf<Load<List<VideoRow>>>(Load.Loading)
-    val chipContent = mutableStateMapOf<String, Load<PagedList<Video>>>()
+
+    /** Video shown in the big featured banner (the highlighted card). */
+    var featured by mutableStateOf<Video?>(null)
 
     /** Video that should take focus the next time it's shown (one-shot). */
     var pendingFocus by mutableStateOf<String?>(null)
     /** Pre-composes the next shelf and its first cards while idle, so moving down doesn't stutter. */
     @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-    val list = LazyListState(prefetchStrategy = androidx.compose.foundation.lazy.LazyListPrefetchStrategy(nestedPrefetchItemCount = 5))
+    val list = LazyListState(prefetchStrategy = androidx.compose.foundation.lazy.LazyListPrefetchStrategy(nestedPrefetchItemCount = 4))
     private var job: Job? = null
 
     fun refresh() {
         rows = Load.Loading
-        chipContent.clear()
+        featured = null
         job?.cancel()
         job = scope.launch {
             var first = true
             runCatching {
                 YouTube.homeRows().collect { list ->
                     rows = Load.Ready(list)
-                    if (first && chip == HOME_CHIPS.first()) pendingFocus = list.first().videos.first().url
+                    if (first) {
+                        val v = list.first().videos.first()
+                        pendingFocus = v.url
+                        featured = v
+                    }
                     first = false
                 }
             }.onFailure { rows = Load.Failed(it.message ?: it.toString()) }
             if (rows is Load.Loading) rows = Load.Failed("No videos could be loaded. Check your internet connection.")
-        }
-    }
-
-    fun select(name: String) {
-        chip = name
-        if (name == HOME_CHIPS.first() || chipContent[name] is Load.Ready) return
-        chipContent[name] = Load.Loading
-        scope.launch {
-            chipContent[name] = runCatching { YouTube.chip(name) }
-                .fold({ Load.Ready(PagedList(it) { v -> v.url }) }, { Load.Failed(it.message ?: it.toString()) })
         }
     }
 }
@@ -98,57 +122,90 @@ fun HomeScreen(model: HomeModel) {
     val nav = LocalNav.current
     val consumed = { model.pendingFocus = null }
 
-    LazyColumn(
-        state = model.list,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 20.dp, bottom = 300.dp),
-        verticalArrangement = Arrangement.spacedBy(26.dp),
-    ) {
-        item("chips") {
-            HorizontalPivot {
-                LazyRow(
-                    
-                    contentPadding = PaddingValues(start = ContentStart, end = 32.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    items(HOME_CHIPS) { c -> Pill(c, selected = c == model.chip, onClick = { model.select(c) }) }
-                }
-            }
-        }
+    // The banner follows the highlighted card, after a short pause so fast scrolling stays smooth.
+    var focused by remember { mutableStateOf<Video?>(null) }
+    LaunchedEffect(focused) {
+        val v = focused ?: return@LaunchedEffect
+        delay(220)
+        model.featured = v
+    }
 
-        if (model.chip == HOME_CHIPS.first()) {
-            when (val r = model.rows) {
-                Load.Loading -> item("loading") { LoadingBox() }
-                is Load.Failed -> item("failed") { LoadingBox("Couldn't load videos: ${r.message}") }
-                is Load.Ready -> {
-                    val targetRow = r.value.indexOfFirst { row -> row.videos.any { it.url == model.pendingFocus } }
-                    r.value.forEachIndexed { i, row ->
-                        item("row:${row.title}") {
-                            Shelf(
-                                row.title, row.videos,
-                                onOpen = { model.pendingFocus = it.url; nav.open(it, row.videos) },
-                                shorts = row.shorts,
-                                focusUrl = if (i == targetRow) model.pendingFocus else null,
-                                onFocusConsumed = consumed,
-                            )
+    Column(Modifier.fillMaxSize()) {
+        FeaturedBanner(model.featured)
+        CompositionLocalProvider(LocalFocusedVideo provides { v: Video -> focused = v }) {
+            LazyColumn(
+                state = model.list,
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                contentPadding = PaddingValues(top = 6.dp, bottom = 300.dp),
+                verticalArrangement = Arrangement.spacedBy(22.dp),
+            ) {
+                when (val r = model.rows) {
+                    Load.Loading -> item("loading") { LoadingBox() }
+                    is Load.Failed -> item("failed") { LoadingBox("Couldn't load videos: ${r.message}") }
+                    is Load.Ready -> {
+                        val targetRow = r.value.indexOfFirst { row -> row.videos.any { it.url == model.pendingFocus } }
+                        r.value.forEachIndexed { i, row ->
+                            item("row:${row.title}") {
+                                Shelf(
+                                    row.title, row.videos,
+                                    onOpen = { model.pendingFocus = it.url; nav.open(it, row.videos) },
+                                    shorts = row.shorts,
+                                    focusUrl = if (i == targetRow) model.pendingFocus else null,
+                                    onFocusConsumed = consumed,
+                                )
+                            }
                         }
                     }
                 }
             }
-        } else {
-            when (val c = model.chipContent[model.chip] ?: Load.Loading) {
-                Load.Loading -> item("loading") { LoadingBox() }
-                is Load.Failed -> item("failed") { LoadingBox("Couldn't load: ${c.message}") }
-                is Load.Ready -> videoGrid(
-                    c.value.items,
-                    onOpen = { model.pendingFocus = it.url; nav.open(it, c.value.items) },
-                    focusUrl = model.pendingFocus,
-                    onFocusConsumed = consumed,
-                    onNearEnd = { c.value.loadMore(model.scope) },
-                    loadingMore = c.value.loading,
-                    keyPrefix = "chip-${model.chip}-",
-                )
+        }
+    }
+}
+
+/** Larger thumbnail for the banner (YouTube's 1280x720 "hq720"), falling back to the card thumbnail. */
+fun bigThumbnail(v: Video): String? =
+    Regex("[?&]v=([\\w-]{11})|/shorts/([\\w-]{11})").find(v.url)?.let { m ->
+        "https://i.ytimg.com/vi/${m.groupValues[1].ifEmpty { m.groupValues[2] }}/hq720.jpg"
+    } ?: v.thumbnail
+
+/** YouTube TV style featured area: big picture of the highlighted video with its details. */
+@Composable
+fun FeaturedBanner(v: Video?) {
+    Box(Modifier.fillMaxWidth().height(250.dp)) {
+        if (v == null) return@Box
+        // Picture on the right, fading into the background on the left and bottom.
+        Box(Modifier.align(Alignment.TopEnd).fillMaxHeight().aspectRatio(16f / 9f)) {
+            AsyncImage(
+                model = bigThumbnail(v),
+                contentDescription = null,
+                error = coil.compose.rememberAsyncImagePainter(v.thumbnail),
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Bg, 0.45f to Color(0x99101010), 1f to Color.Transparent)))
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.6f to Color.Transparent, 1f to Bg)))
+        }
+        Column(
+            Modifier.align(Alignment.CenterStart).padding(start = ContentStart, end = 32.dp).fillMaxWidth(0.5f),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                v.title, color = BrandText, fontSize = 24.sp, lineHeight = 29.sp, fontWeight = FontWeight.Bold,
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (v.avatar != null) {
+                    AsyncImage(v.avatar, null, modifier = Modifier.size(24.dp).clip(CircleShape).background(Chip))
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text(v.channel, color = BrandText, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            val meta = listOf(
+                formatViews(v.views), v.uploaded.orEmpty(),
+                if (v.isLive) "LIVE" else formatDuration(v.durationSec),
+            ).filter { it.isNotBlank() }.joinToString(" • ")
+            if (meta.isNotEmpty()) Text(meta, color = SubText, fontSize = 13.sp)
+            Text("OK to play  •  Hold OK for more options", color = Color(0x88FFFFFF), fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
         }
     }
 }

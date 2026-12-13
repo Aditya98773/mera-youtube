@@ -143,9 +143,10 @@ fun LibraryScreen() {
     val later = History.watchLater.items.toList()
     val liked = History.liked.items.toList()
     val playlists = History.savedPlaylists.toList()
+    val mine = History.myPlaylists.toList()
 
-    if (history.isEmpty() && later.isEmpty() && liked.isEmpty() && playlists.isEmpty()) {
-        CenterMessage("Your history, Watch later, liked videos and saved playlists will show up here.")
+    if (history.isEmpty() && later.isEmpty() && liked.isEmpty() && playlists.isEmpty() && mine.isEmpty()) {
+        CenterMessage("Your history, Watch later, liked videos and playlists will show up here.\nHold OK on any video to save it to a playlist.")
         return
     }
     LazyColumn(
@@ -155,6 +156,14 @@ fun LibraryScreen() {
     ) {
         if (history.isNotEmpty()) item("history") {
             Shelf("History", history.filterNot { it.isShort }, onOpen = { nav.open(it) })
+        }
+        if (mine.isNotEmpty()) item("mine") {
+            GenericShelf("Your playlists", mine, key = { it.id }) { p ->
+                PlaylistCard(
+                    com.aditya.adfreetube.data.Playlist("my:" + p.id, p.name, "Your playlist", p.videos.firstOrNull()?.thumbnail, p.videos.size.toLong()),
+                    onClick = { nav.myPlaylist(p.id) },
+                )
+            }
         }
         if (later.isNotEmpty()) item("later") {
             Shelf("Watch later", later, onOpen = { v -> nav.play(v, later.dropWhile { it.url != v.url }.drop(1)) })

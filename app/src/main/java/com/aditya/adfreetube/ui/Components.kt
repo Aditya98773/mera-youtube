@@ -174,20 +174,28 @@ class PagedList<T>(first: Paged<T>, private val keyOf: (T) -> Any) {
 private fun rememberPrefetcher(video: Video): (Boolean) -> Unit {
     val scope = rememberCoroutineScope()
     val job = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
-    return remember(video.url) {
+    val onFocusVideo = LocalFocusedVideo.current
+    return remember(video.url, onFocusVideo) {
         { focused ->
             job[0]?.cancel()
+            if (focused) onFocusVideo(video)
             if (focused && !video.isLive) job[0] = scope.launch { delay(1000); YouTube.prefetch(video.url) }
         }
     }
 }
+
+/** Screens with a featured banner (Home) listen here for the highlighted video. */
+val LocalFocusedVideo = androidx.compose.runtime.staticCompositionLocalOf<(Video) -> Unit> { {} }
+
+/** YouTube TV size cards: about 3.5 per row on Home. */
+val CardWidth = 232.dp
 
 @Composable
 fun VideoCard(
     video: Video,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    width: Dp = 200.dp,
+    width: Dp = CardWidth,
     requestFocus: Boolean = false,
     onFocusConsumed: () -> Unit = {},
 ) {
@@ -255,7 +263,7 @@ fun VideoCard(
                     video.title,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    fontSize = 13.sp,
+                    fontSize = 14.sp,
                     lineHeight = 17.sp,
                     fontWeight = FontWeight.Medium,
                     color = Color.White,
@@ -264,7 +272,7 @@ fun VideoCard(
                     video.channel,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     color = SubText,
                     modifier = Modifier.padding(top = 2.dp),
                 )
@@ -272,7 +280,7 @@ fun VideoCard(
                     .filter { it.isNotBlank() }
                     .joinToString(" • ")
                 if (meta.isNotEmpty()) {
-                    Text(meta, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 11.sp, color = SubText)
+                    Text(meta, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp, color = SubText)
                 }
             }
         }
@@ -294,7 +302,7 @@ private fun ProgressStrip(url: String, modifier: Modifier) {
 fun ShortCard(
     video: Video,
     onClick: () -> Unit,
-    width: Dp = 130.dp,
+    width: Dp = 150.dp,
     requestFocus: Boolean = false,
     onFocusConsumed: () -> Unit = {},
 ) {
@@ -347,7 +355,7 @@ fun ShortCard(
 }
 
 @Composable
-fun PlaylistCard(playlist: Playlist, onClick: () -> Unit, width: Dp = 200.dp) {
+fun PlaylistCard(playlist: Playlist, onClick: () -> Unit, width: Dp = CardWidth) {
     var focused by remember { mutableStateOf(false) }
     Column(Modifier.width(width)) {
         Card(
@@ -499,8 +507,8 @@ fun LazyListScope.videoGrid(
     onNearEnd: (() -> Unit)? = null,
     loadingMore: Boolean = false,
     keyPrefix: String = "grid",
-    columns: Int = if (shorts) 6 else 4,
-    cardWidth: Dp = if (shorts) 130.dp else 200.dp,
+    columns: Int = if (shorts) 5 else 3,
+    cardWidth: Dp = if (shorts) 150.dp else 264.dp,
     start: Dp = ContentStart,
     insertAfterRow: Map<Int, @Composable () -> Unit> = emptyMap(),
 ) {

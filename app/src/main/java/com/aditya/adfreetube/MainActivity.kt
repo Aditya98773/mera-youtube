@@ -68,6 +68,10 @@ import com.aditya.adfreetube.ui.ChannelScreen
 import com.aditya.adfreetube.ui.Chip
 import com.aditya.adfreetube.ui.HomeModel
 import com.aditya.adfreetube.ui.HomeScreen
+import com.aditya.adfreetube.ui.ExploreScreen
+import com.aditya.adfreetube.ui.MyPlaylistScreen
+import com.aditya.adfreetube.ui.ProfilePicker
+import com.aditya.adfreetube.ui.SaveToPlaylistDialog
 import com.aditya.adfreetube.ui.LibraryScreen
 import com.aditya.adfreetube.ui.LocalNav
 import com.aditya.adfreetube.ui.LocalVideoMenu
@@ -92,10 +96,15 @@ sealed interface Screen {
     data class Playlist(val url: String) : Screen
     data class Player(val video: Video, val queue: List<Video> = emptyList()) : Screen
     data class Shorts(val list: List<Video>, val index: Int) : Screen
+    data object Profiles : Screen
+    data class MyPlaylist(val id: String) : Screen
 }
 
 class MainActivity : ComponentActivity() {
-    private val stack = mutableStateListOf<Screen>(Screen.Main)
+    private val stack = mutableStateListOf<Screen>(Screen.Main).apply {
+        // "Who's watching?" first when there's more than one profile.
+        if (com.aditya.adfreetube.data.Profiles.askOnStart) add(Screen.Profiles)
+    }
 
     /** Set from Compose: whether anything is focused, and how to recover if not. */
     var anythingFocused = true
@@ -194,9 +203,11 @@ private fun App(stack: MutableList<Screen>, onRecover: (() -> Unit) -> Unit) {
     val railRequester = remember { FocusRequester() }
     val contentRequester = remember { FocusRequester() }
     var menuFor by remember { mutableStateOf<Video?>(null) }
+    var playlistFor by remember { mutableStateOf<Video?>(null) }
     val focusManager = LocalFocusManager.current
 
-    LaunchedEffect(Unit) { home.refresh() }
+    // Reload Home whenever the profile changes (and on first start).
+    LaunchedEffect(History.generation) { home.refresh() }
     onRecover {
         if (stack.last() == Screen.Main) runCatching { railRequester.requestFocus() }
         else focusManager.moveFocus(FocusDirection.Enter).let { if (!it) focusManager.moveFocus(FocusDirection.Next) }
@@ -214,6 +225,7 @@ private fun App(stack: MutableList<Screen>, onRecover: (() -> Unit) -> Unit) {
             shorts = { list, i -> push(Screen.Shorts(list, i)) },
             channel = { push(Screen.Channel(it)) },
             playlist = { push(Screen.Playlist(it)) },
+            myPlaylist = { push(Screen.MyPlaylist(it)) },
         )
     }
 
@@ -253,6 +265,8 @@ private fun App(stack: MutableList<Screen>, onRecover: (() -> Unit) -> Unit) {
                     is Screen.Playlist -> "p:" + s.url
                     is Screen.Player -> "v:" + s.video.url
                     is Screen.Shorts -> "s"
+                    Screen.Profiles -> "profiles"
+                    is Screen.MyPlaylist -> "mp:" + s.id
                 }
             },
             label = "screens",
@@ -272,6 +286,7 @@ private fun App(stack: MutableList<Screen>, onRecover: (() -> Unit) -> Unit) {
                         ) { t ->
                             when (t) {
                                 Tab.Home -> HomeScreen(home)
+                                Tab.Explore -> ExploreScreen()
                                 Tab.Shorts -> ShortsTab()
                                 Tab.Search -> SearchScreen(search)
                                 Tab.Subscriptions -> SubscriptionsScreen()
@@ -287,6 +302,7 @@ private fun App(stack: MutableList<Screen>, onRecover: (() -> Unit) -> Unit) {
                             },
                             selectedRequester = railRequester,
                             onRailFocus = { railFocused = it },
+                            onProfile = { push(Screen.Profiles) },
                             onRight = {
                                 // Back into the content, onto the item that was focused before opening the menu.
                                 runCatching { contentRequester.requestFocus() }
@@ -301,16 +317,22 @@ private fun App(stack: MutableList<Screen>, onRecover: (() -> Unit) -> Unit) {
                     PlayerScreen(screen.video, screen.queue, onExit = { if (stack.size > 1) stack.removeAt(stack.lastIndex) })
                 }
                 is Screen.Shorts -> ShortsPlayer(screen.list, screen.index, onExit = { if (stack.size > 1) stack.removeAt(stack.lastIndex) })
+                Screen.Profiles -> ProfilePicker(onPicked = {
+                    stack.removeAll { it == Screen.Profiles }
+                    tab = Tab.Home
+                })
+                is Screen.MyPlaylist -> key(screen.id) { MyPlaylistScreen(screen.id) }
             }
         }
 
-        menuFor?.let { v -> VideoMenu(v, onDismiss = { menuFor = null }, nav = nav) }
+        menuFor?.let { v -> VideoMenu(v, onDismiss = { menuFor = null }, nav = nav, onSaveToPlaylist = { menuFor = null; playlistFor = it }) }
+        playlistFor?.let { v -> SaveToPlaylistDialog(v, onDismiss = { playlistFor = null }) }
     }
 }
 
 /** Hold OK on a video: Play, Watch later, Go to channel, Remove from history — like YouTube's "⋮" menu. */
 @Composable
-private fun VideoMenu(v: Video, onDismiss: () -> Unit, nav: Nav) {
+private fun VideoMenu(v: Video, onDismiss: () -> Unit, nav: Nav, onSaveToPlaylist: (Video) -> Unit) {
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
     Dialog(onDismissRequest = onDismiss) {
@@ -337,6 +359,7 @@ private fun VideoMenu(v: Video, onDismiss: () -> Unit, nav: Nav) {
             MenuRow(if (later) "Remove from Watch later" else "Save to Watch later") { History.watchLater.toggle(v); onDismiss() }
             val liked = v.url in History.liked
             MenuRow(if (liked) "Remove from Liked videos" else "Like") { History.liked.toggle(v); onDismiss() }
+            MenuRow("Save to playlist") { onSaveToPlaylist(v) }
             v.channelUrl?.takeIf { it.isNotBlank() }?.let { url ->
                 MenuRow("Go to channel") { onDismiss(); nav.channel(url) }
             }

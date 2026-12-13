@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import com.aditya.adfreetube.R
+import com.aditya.adfreetube.data.Profiles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
@@ -55,6 +56,7 @@ import androidx.tv.material3.Text
 enum class Tab(val label: String, val icon: ImageVector) {
     Search("Search", Icons.Default.Search),
     Home("Home", Icons.Default.Home),
+    Explore("Explore", YtIcons.Explore),
     Shorts("Shorts", YtIcons.Shorts),
     Subscriptions("Subscriptions", YtIcons.Subscriptions),
     Library("Library", YtIcons.Library),
@@ -73,6 +75,7 @@ fun NavRail(
     selectedRequester: FocusRequester,
     onRailFocus: (Boolean) -> Unit,
     onRight: () -> Unit,
+    onProfile: () -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
     val width by animateDpAsState(if (expanded) 230.dp else RailWidth, label = "rail")
@@ -119,7 +122,29 @@ fun NavRail(
             }
         }
         Tab.entries.forEach { tab ->
-            if (tab == Tab.Settings) Spacer(Modifier.weight(1f))
+            if (tab == Tab.Settings) {
+                Spacer(Modifier.weight(1f))
+                // Current profile; opens "Who's watching?"
+                val p = Profiles.current
+                Surface(
+                    onClick = onProfile,
+                    modifier = Modifier.fillMaxWidth().height(44.dp),
+                    shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(22.dp)),
+                    colors = ClickableSurfaceDefaults.colors(
+                        containerColor = Color.Transparent, contentColor = SubText,
+                        focusedContainerColor = Color.White, focusedContentColor = Color.Black,
+                    ),
+                    scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+                ) {
+                    Row(Modifier.fillMaxHeight().padding(start = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                        ProfileAvatar(p, 28.dp)
+                        if (expanded) {
+                            Spacer(Modifier.width(13.dp))
+                            Text(p.name, fontSize = 15.sp, maxLines = 1)
+                        }
+                    }
+                }
+            }
             val isSelected = tab == selected
             Surface(
                 onClick = { onSelect(tab) },

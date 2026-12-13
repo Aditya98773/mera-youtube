@@ -88,7 +88,7 @@ class SearchState(val scope: CoroutineScope) {
     }
 }
 
-private val KEY_ROWS = listOf(
+internal val KEY_ROWS = listOf(
     "abcdefg",
     "hijklmn",
     "opqrstu",
@@ -271,10 +271,10 @@ fun SearchScreen(state: SearchState) {
     }
 }
 
-private val KEY_W = 38.dp
+internal val KEY_W = 38.dp
 
 @Composable
-private fun Key(
+internal fun Key(
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
