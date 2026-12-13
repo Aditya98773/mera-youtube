@@ -6,21 +6,19 @@ import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.aditya.adfreetube.data.History
+import com.aditya.adfreetube.data.Profiles
 import com.aditya.adfreetube.net.OkHttpDownloader
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.localization.ContentCountry
 import org.schabi.newpipe.extractor.localization.Localization
-import java.util.Locale
 
 class App : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
-        val locale = Locale.getDefault()
-        NewPipe.init(
-            OkHttpDownloader.instance,
-            Localization.fromLocale(locale),
-            ContentCountry(locale.country.ifEmpty { "US" }),
-        )
+        CrashLog.install(this)
+        // Recommendations, trending and search tuned for India (Hindi + English content).
+        NewPipe.init(OkHttpDownloader.instance, Localization("en", "IN"), ContentCountry("IN"))
+        Profiles.init(this)
         History.init(this)
     }
 

@@ -1,11 +1,5 @@
 package com.aditya.adfreetube.ui
 
-import android.content.ActivityNotFoundException
-import android.content.Intent
-import android.speech.RecognizerIntent
-import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -115,14 +109,6 @@ fun SearchScreen(state: SearchState) {
     val firstKey = remember { FocusRequester() }
     var recent by remember { mutableStateOf(History.recentSearches()) }
 
-    val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
-        res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let {
-            state.query = it
-            state.run(it)
-            recent = History.recentSearches()
-        }
-    }
-
     fun type(s: String) { state.query = (state.query + s).take(100) }
     fun submit(q: String = state.query) {
         state.query = q
@@ -204,17 +190,7 @@ fun SearchScreen(state: SearchState) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Key(
                         "Voice", icon = YtIcons.Mic, width = KEY_W * 3 + 12.dp,
-                        onClick = {
-                            try {
-                                voice.launch(
-                                    Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                                        .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                        .putExtra(RecognizerIntent.EXTRA_PROMPT, "Search YouTube")
-                                )
-                            } catch (_: ActivityNotFoundException) {
-                                Toast.makeText(context, "Voice search isn't available on this TV", Toast.LENGTH_SHORT).show()
-                            }
-                        },
+                        onClick = { (context as? com.aditya.adfreetube.MainActivity)?.startVoiceSearch() },
                     )
                     Key("Search", icon = Icons.Default.Search, width = KEY_W * 4 + 18.dp, primary = true, onClick = { submit() })
                 }

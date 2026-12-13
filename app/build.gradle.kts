@@ -1,3 +1,8 @@
+import java.time.Duration
+import java.time.ZoneOffset
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -12,8 +17,14 @@ android {
         applicationId = "com.aditya.adfreetube"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        // Always increasing, for both local and GitHub builds: minutes since 2026-01-01 (UTC).
+        val now = ZonedDateTime.now(ZoneOffset.UTC)
+        versionCode = Duration.between(
+            ZonedDateTime.of(2026, 1, 1, 0, 0, 0, 0, ZoneOffset.UTC), now,
+        ).toMinutes().toInt()
+        versionName = "2.0." + now.format(DateTimeFormatter.ofPattern("yyMMdd.HHmm"))
+        // GitHub project the in-app updater downloads new versions from.
+        buildConfigField("String", "UPDATE_REPO", "\"${providers.gradleProperty("updateRepo").getOrElse("Aditya98773/mera-youtube")}\"")
     }
 
     buildTypes {
@@ -35,6 +46,7 @@ android {
         jvmTarget = "17"
     }
     buildFeatures {
+        buildConfig = true
         compose = true
     }
     packaging {

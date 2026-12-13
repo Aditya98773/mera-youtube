@@ -3,7 +3,9 @@ package com.aditya.adfreetube.data
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.setValue
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -12,21 +14,8 @@ class VideoList(private val key: String, private val max: Int = 500) {
     val items = mutableStateListOf<Video>()
 
     fun load(prefs: SharedPreferences) {
-        val arr = JSONArray(prefs.getString(key, "[]"))
         items.clear()
-        items += (0 until arr.length()).map { i ->
-            val o = arr.getJSONObject(i)
-            Video(
-                url = o.getString("url"),
-                title = o.getString("title"),
-                channel = o.optString("channel"),
-                thumbnail = o.optString("thumb").ifEmpty { null },
-                durationSec = o.optLong("dur", -1),
-                channelUrl = o.optString("channelUrl").ifEmpty { null },
-                avatar = o.optString("avatar").ifEmpty { null },
-                isShort = o.optBoolean("short"),
-            )
-        }
+        items += videosFromJson(JSONArray(prefs.getString(key, "[]")))
     }
 
     operator fun contains(url: String) = items.any { it.url == url }
@@ -51,25 +40,50 @@ class VideoList(private val key: String, private val max: Int = 500) {
     }
 
     private fun save() {
-        val arr = JSONArray()
-        items.forEach {
-            arr.put(
-                JSONObject()
-                    .put("url", it.url)
-                    .put("title", it.title)
-                    .put("channel", it.channel)
-                    .put("thumb", it.thumbnail ?: "")
-                    .put("dur", it.durationSec)
-                    .put("channelUrl", it.channelUrl ?: "")
-                    .put("avatar", it.avatar ?: "")
-                    .put("short", it.isShort)
-            )
-        }
-        History.prefs.edit().putString(key, arr.toString()).apply()
+        History.prefs.edit().putString(key, videosToJson(items).toString()).apply()
     }
 }
 
-/** Local-only library: history, resume positions, watch later, likes, subscriptions, playlists, settings. */
+internal fun videosFromJson(arr: JSONArray): List<Video> = (0 until arr.length()).map { i ->
+    val o = arr.getJSONObject(i)
+    Video(
+        url = o.getString("url"),
+        title = o.getString("title"),
+        channel = o.optString("channel"),
+        thumbnail = o.optString("thumb").ifEmpty { null },
+        durationSec = o.optLong("dur", -1),
+        channelUrl = o.optString("channelUrl").ifEmpty { null },
+        avatar = o.optString("avatar").ifEmpty { null },
+        isShort = o.optBoolean("short"),
+    )
+}
+
+internal fun videosToJson(list: List<Video>): JSONArray {
+    val arr = JSONArray()
+    list.forEach {
+        arr.put(
+            JSONObject()
+                .put("url", it.url)
+                .put("title", it.title)
+                .put("channel", it.channel)
+                .put("thumb", it.thumbnail ?: "")
+                .put("dur", it.durationSec)
+                .put("channelUrl", it.channelUrl ?: "")
+                .put("avatar", it.avatar ?: "")
+                .put("short", it.isShort)
+        )
+    }
+    return arr
+}
+
+/** A playlist the user made on the TV. */
+data class MyPlaylist(val id: String, val name: String, val videos: List<Video>)
+
+/**
+ * Local-only library of the *current profile*: history, resume positions, watch later, likes,
+ * subscriptions, playlists, settings. Each profile has its own SharedPreferences file;
+ * [switchTo] reloads everything for another profile.
+ */
 object History {
     internal lateinit var prefs: SharedPreferences
 
@@ -81,9 +95,20 @@ object History {
     val progress = mutableStateMapOf<String, Float>()
     val subscriptions = mutableStateListOf<Channel>()
     val savedPlaylists = mutableStateListOf<Playlist>()
+    val myPlaylists = mutableStateListOf<MyPlaylist>()
 
-    fun init(context: Context) {
-        prefs = context.getSharedPreferences("history", Context.MODE_PRIVATE)
+    /** Bumped on every profile switch so screens can reload. */
+    var generation by androidx.compose.runtime.mutableIntStateOf(0)
+        private set
+
+    fun init(context: Context) = switchTo(context, Profiles.current.prefsName)
+
+    fun switchTo(context: Context, prefsName: String) {
+        prefs = context.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+        progress.clear()
+        subscriptions.clear()
+        savedPlaylists.clear()
+        myPlaylists.clear()
         history.load(prefs)
         watchLater.load(prefs)
         liked.load(prefs)
@@ -103,6 +128,12 @@ object History {
             val o = pls.getJSONObject(it)
             Playlist(o.getString("url"), o.getString("title"), o.optString("channel"), o.optString("thumb").ifEmpty { null }, o.optLong("count", -1))
         }
+        val mine = JSONArray(prefs.getString("my_playlists", "[]"))
+        myPlaylists += (0 until mine.length()).map {
+            val o = mine.getJSONObject(it)
+            MyPlaylist(o.getString("id"), o.getString("name"), videosFromJson(o.optJSONArray("videos") ?: JSONArray()))
+        }
+        generation++
     }
 
     // ---- Watch history ----
@@ -141,6 +172,28 @@ object History {
 
     fun toggleSubscription(c: Channel) {
         if (isSubscribed(c.url)) subscriptions.removeAll { it.url == c.url } else subscriptions.add(0, c.copy(subscribers = -1))
+        saveSubscriptions()
+    }
+
+    /** Adds channels (e.g. from a Google Takeout export). Returns how many were new. */
+    fun importSubscriptions(channels: List<Channel>): Int {
+        val known = subscriptions.map { it.url }.toHashSet()
+        val fresh = channels.distinctBy { it.url }.filter { it.url !in known }
+        subscriptions.addAll(fresh)
+        saveSubscriptions()
+        return fresh.size
+    }
+
+    /** Fills in an avatar we learned later (imported channels arrive without one). */
+    fun updateChannelAvatar(url: String, avatar: String) {
+        val i = subscriptions.indexOfFirst { it.url == url }
+        if (i >= 0 && subscriptions[i].avatar == null) {
+            subscriptions[i] = subscriptions[i].copy(avatar = avatar)
+            saveSubscriptions()
+        }
+    }
+
+    private fun saveSubscriptions() {
         val arr = JSONArray()
         subscriptions.forEach {
             arr.put(JSONObject().put("url", it.url).put("name", it.name).put("avatar", it.avatar ?: ""))
@@ -159,6 +212,37 @@ object History {
             arr.put(JSONObject().put("url", it.url).put("title", it.title).put("channel", it.channel).put("thumb", it.thumbnail ?: "").put("count", it.count))
         }
         prefs.edit().putString("playlists", arr.toString()).apply()
+    }
+
+    // ---- My playlists ----
+
+    fun createPlaylist(name: String, first: Video? = null): MyPlaylist {
+        val p = MyPlaylist(System.currentTimeMillis().toString(36), name.trim().ifEmpty { "My playlist" }, listOfNotNull(first))
+        myPlaylists.add(0, p)
+        saveMyPlaylists()
+        return p
+    }
+
+    fun addToPlaylist(id: String, v: Video) = updatePlaylist(id) { list -> listOf(v) + list.filterNot { it.url == v.url } }
+
+    fun removeFromPlaylist(id: String, url: String) = updatePlaylist(id) { list -> list.filterNot { it.url == url } }
+
+    fun deletePlaylist(id: String) {
+        myPlaylists.removeAll { it.id == id }
+        saveMyPlaylists()
+    }
+
+    private fun updatePlaylist(id: String, change: (List<Video>) -> List<Video>) {
+        val i = myPlaylists.indexOfFirst { it.id == id }
+        if (i < 0) return
+        myPlaylists[i] = myPlaylists[i].copy(videos = change(myPlaylists[i].videos))
+        saveMyPlaylists()
+    }
+
+    private fun saveMyPlaylists() {
+        val arr = JSONArray()
+        myPlaylists.forEach { arr.put(JSONObject().put("id", it.id).put("name", it.name).put("videos", videosToJson(it.videos))) }
+        prefs.edit().putString("my_playlists", arr.toString()).apply()
     }
 
     // ---- Searches ----

@@ -1,6 +1,10 @@
 package com.aditya.adfreetube
 
+import android.app.SearchManager
 import android.content.Intent
+import android.speech.RecognizerIntent
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -97,7 +101,43 @@ class MainActivity : ComponentActivity() {
     var anythingFocused = true
     var recoverFocus: () -> Unit = {}
 
+    /**
+     * Voice search is registered here, on the Activity, rather than inside a screen. The recognizer
+     * runs as another app, and on low-memory TVs Android may recreate (or even restart) this app
+     * meanwhile; an Activity-level launcher still receives the result afterwards.
+     */
+    private val voiceLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        val text = runCatching {
+            res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        }.getOrNull()?.trim()
+        if (!text.isNullOrEmpty()) AppBus.send(AppBus.Event.Search(text))
+    }
+
+    fun startVoiceSearch() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_PROMPT, "Search Mera Youtube")
+            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        try {
+            voiceLauncher.launch(intent)
+        } catch (e: Exception) {
+            // No recognizer, or the TV refused to start it: fall back to the on-screen keyboard.
+            Toast.makeText(this, "Voice search isn't available right now. Use the keyboard instead.", Toast.LENGTH_LONG).show()
+            AppBus.send(AppBus.Event.Search(""))
+        }
+    }
+
+    /** The remote's search/mic button, when the TV passes it to the app. */
+    override fun onSearchRequested(): Boolean {
+        startVoiceSearch()
+        return true
+    }
+
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (event.keyCode == android.view.KeyEvent.KEYCODE_SEARCH || event.keyCode == android.view.KeyEvent.KEYCODE_VOICE_ASSIST) {
+            if (event.action == android.view.KeyEvent.ACTION_UP) startVoiceSearch()
+            return true
+        }
         val dpad = event.keyCode in android.view.KeyEvent.KEYCODE_DPAD_UP..android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
             event.keyCode == android.view.KeyEvent.KEYCODE_ENTER
         if (dpad && !anythingFocused) {
@@ -133,8 +173,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
-        val url = intent?.dataString ?: return
-        stack.add(Screen.Player(Video(url, "", "", null, -1)))
+        intent ?: return
+        if (intent.action == Intent.ACTION_SEARCH) {
+            intent.getStringExtra(SearchManager.QUERY)?.let { AppBus.send(AppBus.Event.Search(it)) }
+            return
+        }
+        val url = intent.dataString ?: return
+        if (intent.action == Intent.ACTION_VIEW) AppBus.send(AppBus.Event.Play(Video(url, "", "", null, -1)))
     }
 }
 
@@ -170,6 +215,22 @@ private fun App(stack: MutableList<Screen>, onRecover: (() -> Unit) -> Unit) {
             channel = { push(Screen.Channel(it)) },
             playlist = { push(Screen.Playlist(it)) },
         )
+    }
+
+    // Requests from outside the UI: voice results, Assistant, the phone page, casting, links.
+    LaunchedEffect(Unit) {
+        AppBus.events.collect { e ->
+            when (e) {
+                is AppBus.Event.Search -> {
+                    while (stack.size > 1) stack.removeAt(stack.lastIndex)
+                    tab = Tab.Search
+                    search.query = e.query
+                    if (e.query.isNotBlank()) search.run(e.query)
+                }
+                is AppBus.Event.Play -> push(Screen.Player(e.video, e.queue))
+                AppBus.Event.Voice -> {}
+            }
+        }
     }
 
     if (stack.size > 1) BackHandler { stack.removeAt(stack.lastIndex) }
