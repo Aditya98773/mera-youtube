@@ -38,6 +38,16 @@ object StreamPicker {
             .distinct()
             .sortedDescending()
 
+    /** Sound only (songs, podcasts): downloads just the audio track, so it's light on data and the TV. */
+    fun pickAudioOnly(info: StreamInfo): Choice? {
+        val isLive = info.streamType == StreamType.LIVE_STREAM || info.streamType == StreamType.AUDIO_LIVE_STREAM
+        if (isLive) return null
+        val audio = bestAudio(info.audioStreams) ?: return null
+        val source = ProgressiveMediaSource.Factory(YoutubeDataSource.Factory())
+            .createMediaSource(MediaItem.fromUri(audio.content))
+        return Choice(source, "Audio", 0, false)
+    }
+
     fun pick(context: Context, info: StreamInfo, maxHeight: Int = 1080): Choice {
         val isLive = info.streamType == StreamType.LIVE_STREAM ||
             info.streamType == StreamType.AUDIO_LIVE_STREAM

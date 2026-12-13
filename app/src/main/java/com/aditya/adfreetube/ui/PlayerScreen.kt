@@ -130,7 +130,10 @@ fun rememberTvPlayer(context: Context): ExoPlayer {
     return player
 }
 
-private enum class Panel { None, Settings, Info }
+private enum class Panel { None, Settings, Info, Chapters }
+
+/** A chapter of the video, from the creator's timestamps. */
+private data class Chapter(val title: String, val startMs: Long, val thumbnail: String?)
 
 @OptIn(UnstableApi::class)
 @kotlin.OptIn(ExperimentalComposeUiApi::class)
@@ -151,6 +154,9 @@ fun PlayerScreen(video: Video, queue: List<Video>, onExit: () -> Unit) {
     var hasCaptions by remember { mutableStateOf(false) }
     var captionsOn by remember { mutableStateOf(History.captions) }
     var segments by remember { mutableStateOf<List<SponsorBlock.Segment>>(emptyList()) }
+    var audioOnly by remember { mutableStateOf(false) }
+    var scrubPos by remember { mutableStateOf<Long?>(null) }
+    var savingToPlaylist by remember { mutableStateOf(false) }
     var toast by remember { mutableStateOf<String?>(null) }
     var firstFrame by remember { mutableStateOf(false) }
 
@@ -168,6 +174,13 @@ fun PlayerScreen(video: Video, queue: List<Video>, onExit: () -> Unit) {
 
     val rootFocus = remember { FocusRequester() }
     val seekFocus = remember { FocusRequester() }
+    val chapters = remember(info) {
+        runCatching { info?.streamSegments.orEmpty() }.getOrDefault(emptyList())
+            .map { Chapter(it.title.orEmpty(), it.startTimeSeconds * 1000L, it.previewUrl) }
+            .sortedBy { it.startMs }
+    }
+    val frames = remember(info) { info?.let { previewFrameset(it) } }
+    fun chapterAt(ms: Long) = chapters.lastOrNull { it.startMs <= ms }?.title
     val upNext = remember(info) { queue.ifEmpty { info?.relatedItems?.toVideos().orEmpty() } }
     val fromQueue = queue.isNotEmpty()
 
@@ -182,7 +195,7 @@ fun PlayerScreen(video: Video, queue: List<Video>, onExit: () -> Unit) {
     }
 
     fun load(si: StreamInfo, startMs: Long) {
-        runCatching { StreamPicker.pick(context, si, height) }
+        runCatching { (if (audioOnly) StreamPicker.pickAudioOnly(si) else null) ?: StreamPicker.pick(context, si, height) }
             .onSuccess { choice ->
                 quality = choice.label
                 hasCaptions = choice.hasCaptions
@@ -385,7 +398,7 @@ fun PlayerScreen(video: Video, queue: List<Video>, onExit: () -> Unit) {
         val si = info
 
         // Thumbnail + spinner while the video is being fetched — feels instant instead of a black screen.
-        AnimatedVisibility(!firstFrame && error == null && !blocked, enter = fadeIn(), exit = fadeOut(tween(400))) {
+        AnimatedVisibility(!firstFrame && !audioOnly && error == null && !blocked, enter = fadeIn(), exit = fadeOut(tween(400))) {
             Box(Modifier.fillMaxSize()) {
                 AsyncImage(video.thumbnail, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 Box(Modifier.fillMaxSize().background(Color(0x99000000)))
@@ -393,7 +406,21 @@ fun PlayerScreen(video: Video, queue: List<Video>, onExit: () -> Unit) {
             }
         }
 
-        if (!controls && !playing && si != null && !ended && error == null && firstFrame) {
+        // Audio-only: dimmed thumbnail with a headphones badge instead of the video.
+        if (audioOnly && si != null && error == null) {
+            Box(Modifier.fillMaxSize()) {
+                AsyncImage(video.thumbnail ?: si.thumbnails.best(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                Box(Modifier.fillMaxSize().background(Color(0xD9101010)))
+                Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(YtIcons.Headphones, null, tint = BrandRed, modifier = Modifier.size(64.dp))
+                    Spacer(Modifier.height(10.dp))
+                    Text("Audio only", color = BrandText, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text("Press the headphones button again to bring the video back", color = SubText, fontSize = 12.sp)
+                }
+            }
+        }
+
+        if (!controls && !playing && si != null && !ended && error == null && (firstFrame || audioOnly)) {
             Icon(YtIcons.Pause, null, tint = Color.White, modifier = Modifier.align(Alignment.Center).size(56.dp))
         }
 
@@ -445,12 +472,18 @@ fun PlayerScreen(video: Video, queue: List<Video>, onExit: () -> Unit) {
                     ) {
                         SeekBar(
                             position = position, duration = duration, buffered = buffered, segments = segments,
-                            onSeek = ::seekBy,
+                            chapterStarts = chapters.map { it.startMs },
+                            scrub = scrubPos,
+                            onScrub = { scrubPos = it },
+                            onSeekTo = { ms -> player.seekTo(ms); position = ms },
+                            onCenter = ::togglePlay,
+                            preview = { ms -> SeekPreview(frames, ms, chapterAt(ms)) },
                             modifier = Modifier.weight(1f).focusRequester(seekFocus),
                         )
                         Spacer(Modifier.width(14.dp))
+                        val shown = scrubPos ?: position
                         Text(
-                            if (duration > 0) "${formatDuration(position / 1000).ifEmpty { "0:00" }} / ${formatDuration(duration / 1000)}" else "LIVE",
+                            if (duration > 0) "${formatDuration(shown / 1000).ifEmpty { "0:00" }} / ${formatDuration(duration / 1000)}" else "LIVE",
                             fontSize = 13.sp, color = Color.White,
                         )
                     }
@@ -487,6 +520,16 @@ fun PlayerScreen(video: Video, queue: List<Video>, onExit: () -> Unit) {
                             YtIcons.WatchLater, active = saved,
                             onClick = { History.watchLater.toggle(current); toast = if (!saved) "Saved to Watch later" else "Removed from Watch later" },
                         )
+                        if (chapters.isNotEmpty()) CtrlButton(YtIcons.Chapters, label = "Chapters", onClick = { panel = Panel.Chapters })
+                        if (!isLiveStream(si)) {
+                            CtrlButton(YtIcons.Headphones, active = audioOnly, onClick = {
+                                audioOnly = !audioOnly
+                                firstFrame = false
+                                load(si, player.currentPosition)
+                                toast = if (audioOnly) "Audio only" else "Video on"
+                            })
+                        }
+                        CtrlButton(YtIcons.PlaylistAdd, onClick = { savingToPlaylist = true })
                         CtrlButton(Icons.Default.Info, onClick = { panel = Panel.Info })
                         Spacer(Modifier.weight(1f))
                         if (channel.url.isNotEmpty()) {
@@ -543,6 +586,45 @@ fun PlayerScreen(video: Video, queue: List<Video>, onExit: () -> Unit) {
             if (si != null) InfoPanel(si)
         }
 
+        AnimatedVisibility(
+            panel == Panel.Chapters && chapters.isNotEmpty(),
+            enter = slideInHorizontally { it } + fadeIn(),
+            exit = slideOutHorizontally { it } + fadeOut(),
+            modifier = Modifier.align(Alignment.CenterEnd),
+        ) {
+            ChaptersPanel(chapters, current = chapterAt(position)) { ch ->
+                panel = Panel.None
+                player.seekTo(ch.startMs)
+                position = ch.startMs
+            }
+        }
+
+        if (savingToPlaylist && si != null) {
+            SaveToPlaylistDialog(
+                Video(url, si.name, si.uploaderName.orEmpty(), si.thumbnails.best(), si.duration, channelUrl = si.uploaderUrl, avatar = si.uploaderAvatars.best(68)),
+                onDismiss = { savingToPlaylist = false },
+                onSaved = { name -> toast = "Saved to $name" },
+            )
+        }
+
+        // Big "Up next" card while the autoplay countdown runs, like YouTube.
+        if (countdown > 0) upNext.firstOrNull()?.let { next ->
+            Row(
+                Modifier.align(Alignment.TopEnd).padding(28.dp).width(380.dp)
+                    .background(Color(0xE6181818), RoundedCornerShape(12.dp)).padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AsyncImage(next.thumbnail, null, contentScale = ContentScale.Crop,
+                    modifier = Modifier.width(140.dp).height(79.dp).clip(RoundedCornerShape(8.dp)).background(Chip))
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text("Up next in $countdown", color = BrandRed, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(next.title, color = BrandText, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text("Press any button to cancel", color = SubText, fontSize = 11.sp)
+                }
+            }
+        }
+
         toast?.let {
             Text(
                 it,
@@ -562,33 +644,54 @@ fun PlayerScreen(video: Video, queue: List<Video>, onExit: () -> Unit) {
     }
 }
 
+/**
+ * YouTube-style seek bar. ←/→ move a preview position (hold to go faster) with a thumbnail of
+ * that moment; the jump happens when you stop pressing, so the TV isn't asked to seek on every press.
+ */
 @Composable
 private fun SeekBar(
     position: Long,
     duration: Long,
     buffered: Long,
     segments: List<SponsorBlock.Segment>,
-    onSeek: (Long) -> Unit,
+    chapterStarts: List<Long>,
+    scrub: Long?,
+    onScrub: (Long?) -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onCenter: () -> Unit,
+    preview: @Composable (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
     val barHeight = if (focused) 6.dp else 4.dp
     val knob = if (focused) 16.dp else 0.dp
+    LaunchedEffect(scrub) {
+        val target = scrub ?: return@LaunchedEffect
+        delay(650)
+        onSeekTo(target)
+        onScrub(null)
+    }
     BoxWithConstraints(
         modifier
             .height(20.dp)
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged {
+                focused = it.isFocused
+                if (!it.isFocused && scrub != null) { onSeekTo(scrub); onScrub(null) }
+            }
             .onKeyEvent { e ->
-                if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
-                // Hold to scrub faster
+                if (e.type != KeyEventType.KeyDown || duration <= 0) return@onKeyEvent false
                 val step = when {
                     e.nativeKeyEvent.repeatCount > 20 -> 60_000L
                     e.nativeKeyEvent.repeatCount > 6 -> 30_000L
                     else -> 10_000L
                 }
                 when (e.key.nativeKeyCode) {
-                    android.view.KeyEvent.KEYCODE_DPAD_LEFT -> { onSeek(-step); true }
-                    android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> { onSeek(step); true }
+                    android.view.KeyEvent.KEYCODE_DPAD_LEFT -> { onScrub(((scrub ?: position) - step).coerceIn(0, duration)); true }
+                    android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> { onScrub(((scrub ?: position) + step).coerceIn(0, duration)); true }
+                    android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER -> {
+                        if (scrub != null) { onSeekTo(scrub); onScrub(null) } else onCenter()
+                        true
+                    }
                     else -> false
                 }
             }
@@ -596,7 +699,8 @@ private fun SeekBar(
         contentAlignment = Alignment.CenterStart,
     ) {
         val w = maxWidth
-        val f = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
+        val shown = scrub ?: position
+        val f = if (duration > 0) (shown.toFloat() / duration).coerceIn(0f, 1f) else 0f
         val b = if (duration > 0) (buffered.toFloat() / duration).coerceIn(0f, 1f) else 0f
         Box(Modifier.fillMaxWidth().height(barHeight).background(Color(0x66FFFFFF))) {
             Box(Modifier.fillMaxHeight().fillMaxWidth(b).background(Color(0x99FFFFFF)))
@@ -610,6 +714,10 @@ private fun SeekBar(
                 )
             }
             Box(Modifier.fillMaxHeight().fillMaxWidth(f).background(YtRed))
+            // Chapter gaps
+            if (duration > 0) chapterStarts.filter { it > 0 }.forEach { start ->
+                Box(Modifier.offset(x = w * (start.toFloat() / duration)).width(3.dp).fillMaxHeight().background(Color.Black))
+            }
         }
         if (knob > 0.dp) {
             Box(
@@ -619,8 +727,53 @@ private fun SeekBar(
                     .background(YtRed, CircleShape)
             )
         }
+        // Preview picture above the knob while skipping
+        if (scrub != null && focused) {
+            val x = (w * f - PreviewWidth / 2).coerceIn(0.dp, (w - PreviewWidth).coerceAtLeast(0.dp))
+            Box(Modifier.offset(x = x, y = -(PreviewHeight + 34.dp))) { preview(scrub) }
+        }
     }
 }
+
+@Composable
+private fun ChaptersPanel(chapters: List<Chapter>, current: String?, onPick: (Chapter) -> Unit) {
+    val first = remember { FocusRequester() }
+    val currentIndex = chapters.indexOfLast { it.title == current }.coerceAtLeast(0)
+    LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+    Column(
+        Modifier.fillMaxHeight().width(340.dp).background(Color(0xF2181818))
+            .verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text("Chapters", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.padding(8.dp))
+        chapters.forEachIndexed { i, ch ->
+            Surface(
+                onClick = { onPick(ch) },
+                modifier = Modifier.fillMaxWidth().then(if (i == currentIndex) Modifier.focusRequester(first) else Modifier),
+                shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(8.dp)),
+                colors = ClickableSurfaceDefaults.colors(
+                    containerColor = if (i == currentIndex) Color(0x33FFFFFF) else Color.Transparent,
+                    contentColor = Color.White, focusedContainerColor = Color.White, focusedContentColor = Color.Black,
+                ),
+                scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+            ) {
+                Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    AsyncImage(ch.thumbnail, null, contentScale = ContentScale.Crop,
+                        modifier = Modifier.width(96.dp).height(54.dp).clip(RoundedCornerShape(6.dp)).background(Chip))
+                    Spacer(Modifier.width(10.dp))
+                    Column {
+                        Text(ch.title, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(formatDuration(ch.startMs / 1000).ifEmpty { "0:00" }, fontSize = 11.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun isLiveStream(si: StreamInfo) =
+    si.streamType == org.schabi.newpipe.extractor.stream.StreamType.LIVE_STREAM ||
+        si.streamType == org.schabi.newpipe.extractor.stream.StreamType.AUDIO_LIVE_STREAM
 
 @Composable
 private fun CtrlButton(icon: ImageVector, onClick: () -> Unit, label: String? = null, active: Boolean = false) {
