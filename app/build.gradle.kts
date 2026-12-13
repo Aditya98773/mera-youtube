@@ -27,13 +27,24 @@ android {
         buildConfigField("String", "UPDATE_REPO", "\"${providers.gradleProperty("updateRepo").getOrElse("Aditya98773/mera-youtube")}\"")
     }
 
+    // The key the installed app is signed with. Updates must use this exact key or Android rejects them.
+    // Locally: ~/.android/debug.keystore. On GitHub: the KEYSTORE_B64 secret, via MERA_KEYSTORE.
+    signingConfigs {
+        create("mera") {
+            storeFile = file(System.getenv("MERA_KEYSTORE") ?: "${System.getProperty("user.home")}/.android/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         release {
             // R8 makes Compose much faster on slow TV chips; proguard-rules.pro keeps the extractor's JS engine intact.
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("mera")
         }
     }
 

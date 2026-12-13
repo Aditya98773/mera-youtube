@@ -20,9 +20,9 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
@@ -35,8 +35,8 @@ jobs:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
         run: |
           test -n "$KEYSTORE_B64" || { echo "::error::Add the KEYSTORE_B64 secret"; exit 1; }
-          mkdir -p ~/.android
-          echo "$KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/mera.keystore"
+          echo "MERA_KEYSTORE=$RUNNER_TEMP/mera.keystore" >> "$GITHUB_ENV"
 
       - name: Use the newest NewPipeExtractor
         id: extractor
@@ -54,6 +54,12 @@ jobs:
 
       - name: Build
         run: ./gradlew :app:assembleRelease --no-daemon --console=plain
+
+      - name: Check the signing key matches the installed app
+        run: |
+          got=$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs app/build/outputs/apk/release/app-release.apk | grep -m1 SHA-256 | awk '{print $NF}')
+          echo "signed with $got"
+          test "$got" = "639bf94c023f53408e54a59ee085175ba5b6784d536c503125b3db6fe2c0b8ae" || { echo "::error::Wrong signing key, refusing to publish"; exit 1; }
 
       - name: Save the extractor bump
         if: steps.extractor.outputs.bumped == 'true'
