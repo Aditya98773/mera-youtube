@@ -11,7 +11,7 @@ import android.provider.Settings
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.aditya.adfreetube.BuildConfig
+import com.aditya.adfreetube.AppInfo
 import com.aditya.adfreetube.net.OkHttpDownloader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -39,7 +39,7 @@ object Updater {
     var state by mutableStateOf<State>(State.Idle)
         private set
 
-    private val base get() = "https://github.com/${BuildConfig.UPDATE_REPO}/releases/latest/download"
+    private val base get() = "https://github.com/${AppInfo.updateRepo}/releases/latest/download"
     private const val DAY = 24 * 60 * 60 * 1000L
 
     /** Called when the app opens; checks at most once a day. */
@@ -49,7 +49,7 @@ object Updater {
         if (System.currentTimeMillis() - last < DAY && state !is State.Available) {
             // Still remember a known update between launches.
             val known = prefs.getInt("known_code", 0)
-            if (known > BuildConfig.VERSION_CODE) {
+            if (known > AppInfo.versionCode) {
                 state = State.Available(Release(known, prefs.getString("known_name", "").orEmpty(), prefs.getString("known_notes", "").orEmpty()))
             }
             return
@@ -62,7 +62,7 @@ object Updater {
         if (!quiet) state = State.Checking
         val result = withContext(Dispatchers.IO) {
             runCatching {
-                val req = okhttp3.Request.Builder().url("$base/update.json").header("Cache-Control", "no-cache").build()
+                val req = okhttp3.Request.Builder().url("$base/${AppInfo.updateJson}").header("Cache-Control", "no-cache").build()
                 OkHttpDownloader.instance.client.newCall(req).execute().use { resp ->
                     if (resp.code == 404) return@runCatching null // no release published yet
                     check(resp.isSuccessful) { "HTTP ${resp.code}" }
@@ -74,7 +74,7 @@ object Updater {
         val prefs = context.getSharedPreferences("updater", Context.MODE_PRIVATE)
         result.onSuccess { r ->
             prefs.edit().putLong("last_check", System.currentTimeMillis()).apply()
-            state = if (r != null && r.versionCode > BuildConfig.VERSION_CODE) {
+            state = if (r != null && r.versionCode > AppInfo.versionCode) {
                 prefs.edit().putInt("known_code", r.versionCode).putString("known_name", r.versionName).putString("known_notes", r.notes).apply()
                 State.Available(r)
             } else {
@@ -104,7 +104,7 @@ object Updater {
         val apk = File(context.cacheDir, "update.apk")
         val ok = withContext(Dispatchers.IO) {
             runCatching {
-                val req = okhttp3.Request.Builder().url("$base/mera-youtube.apk").build()
+                val req = okhttp3.Request.Builder().url("$base/${AppInfo.apkAsset}").build()
                 OkHttpDownloader.instance.client.newBuilder().readTimeout(java.time.Duration.ofMinutes(2)).build()
                     .newCall(req).execute().use { resp ->
                         check(resp.isSuccessful) { "HTTP ${resp.code}" }

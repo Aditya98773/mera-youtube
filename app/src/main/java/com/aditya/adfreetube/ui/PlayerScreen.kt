@@ -213,6 +213,9 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
         runCatching { YouTube.stream(url) }
             .onSuccess { si ->
                 info = si
+                com.aditya.adfreetube.remote.TvLink.nowPlaying = com.aditya.adfreetube.remote.TvLink.NowPlaying(
+                    si.id, si.name, si.uploaderName.orEmpty(), si.thumbnails.best(),
+                )
                 load(si, if (startMs > 0) startMs else History.resumePosition(url))
                 History.addWatched(
                     Video(

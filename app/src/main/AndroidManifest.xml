@@ -2,8 +2,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- In-app updates from the GitHub project (Android asks the user to confirm each install) -->
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Lets "Open in YouTube app" find the official app for videos YouTube blocks here (Made for Kids). -->
     <queries>
@@ -57,8 +55,5 @@
                 <data android:host="youtu.be" />
             </intent-filter>
         </activity>
-        <receiver
-            android:name=".update.InstallReceiver"
-            android:exported="false" />
     </application>
 </manifest>

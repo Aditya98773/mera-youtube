@@ -15,6 +15,12 @@ import org.schabi.newpipe.extractor.localization.Localization
 class App : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
+        AppInfo.versionCode = BuildConfig.VERSION_CODE
+        AppInfo.versionName = BuildConfig.VERSION_NAME
+        AppInfo.updateRepo = BuildConfig.UPDATE_REPO
+        AppInfo.apkAsset = "mera-youtube.apk"
+        AppInfo.updateJson = "update.json"
+        AppInfo.isTv = true
         CrashLog.install(this)
         // Recommendations, trending and search tuned for India (Hindi + English content).
         NewPipe.init(OkHttpDownloader.instance, Localization("en", "IN"), ContentCountry("IN"))

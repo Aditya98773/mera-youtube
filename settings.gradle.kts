@@ -16,4 +16,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "AdFreeTube"
-include(":app")
+include(":core", ":app", ":phone")

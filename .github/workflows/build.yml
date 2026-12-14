@@ -44,13 +44,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           latest=$(gh api repos/TeamNewPipe/NewPipeExtractor/releases/latest --jq .tag_name)
-          current=$(grep -o 'NewPipeExtractor:v[0-9.]*' app/build.gradle.kts | cut -d: -f2)
+          current=$(grep -o 'NewPipeExtractor:v[0-9.]*' core/build.gradle.kts | cut -d: -f2)
           echo "current=$current latest=$latest"
           if [ -n "$latest" ] && [ "$latest" != "$current" ]; then
-            sed -i "s/NewPipeExtractor:$current/NewPipeExtractor:$latest/" app/build.gradle.kts
+            sed -i "s/NewPipeExtractor:$current/NewPipeExtractor:$latest/" core/build.gradle.kts
             echo "bumped=true" >> "$GITHUB_OUTPUT"
           fi
-          echo "version=$(grep -o 'NewPipeExtractor:v[0-9.]*' app/build.gradle.kts | cut -d: -f2)" >> "$GITHUB_OUTPUT"
+          echo "version=$(grep -o 'NewPipeExtractor:v[0-9.]*' core/build.gradle.kts | cut -d: -f2)" >> "$GITHUB_OUTPUT"
 
       - name: Build
         run: ./gradlew :app:assembleRelease --no-daemon --console=plain

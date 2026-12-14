@@ -19,7 +19,7 @@ object CrashLog {
                 val sw = StringWriter()
                 error.printStackTrace(PrintWriter(sw))
                 val text = buildString {
-                    appendLine("time=${java.util.Date()} version=${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+                    appendLine("time=${java.util.Date()} version=${AppInfo.versionName} (${AppInfo.versionCode})")
                     appendLine("device=${Build.MANUFACTURER} ${Build.MODEL} android=${Build.VERSION.RELEASE} thread=${thread.name}")
                     append(sw)
                 }

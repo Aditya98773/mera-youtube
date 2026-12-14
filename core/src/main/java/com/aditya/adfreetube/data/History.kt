@@ -10,12 +10,18 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** A persisted, Compose-observable list of videos (history, watch later, liked). */
-class VideoList(private val key: String, private val max: Int = 500) {
+class VideoList(val key: String, private val max: Int = 500) {
     val items = mutableStateListOf<Video>()
+
+    /** When each item was added (for syncing between phone and TV). */
+    private val addedAt = HashMap<String, Long>()
 
     fun load(prefs: SharedPreferences) {
         items.clear()
-        items += videosFromJson(JSONArray(prefs.getString(key, "[]")))
+        addedAt.clear()
+        val arr = JSONArray(prefs.getString(key, "[]"))
+        items += videosFromJson(arr)
+        items.forEachIndexed { i, v -> addedAt[v.url] = arr.getJSONObject(i).optLong("at", 1_000_000L - i) }
     }
 
     operator fun contains(url: String) = items.any { it.url == url }
@@ -23,24 +29,52 @@ class VideoList(private val key: String, private val max: Int = 500) {
     fun addFirst(v: Video) {
         items.removeAll { it.url == v.url }
         items.add(0, v)
-        while (items.size > max) items.removeAt(items.lastIndex)
+        addedAt[v.url] = System.currentTimeMillis()
+        while (items.size > max) addedAt.remove(items.removeAt(items.lastIndex).url)
+        Tombstones.clear(History.prefs, key, v.url)
         save()
     }
 
     fun remove(url: String) {
         items.removeAll { it.url == url }
+        addedAt.remove(url)
+        Tombstones.add(History.prefs, key, url)
         save()
     }
 
     fun toggle(v: Video) = if (v.url in this) remove(v.url) else addFirst(v)
 
     fun clear() {
+        items.forEach { Tombstones.add(History.prefs, key, it.url) }
         items.clear()
+        addedAt.clear()
         save()
     }
 
     private fun save() {
-        History.prefs.edit().putString(key, videosToJson(items).toString()).apply()
+        History.prefs.edit().putString(key, videosToJson(items) { addedAt[it.url] ?: 0L }.toString()).apply()
+    }
+}
+
+/** Remembers what was removed (key -> url -> time), so a sync doesn't bring deleted things back. */
+internal object Tombstones {
+    private const val PREF = "tombstones"
+
+    fun all(prefs: SharedPreferences): JSONObject = JSONObject(prefs.getString(PREF, "{}")!!)
+
+    fun add(prefs: SharedPreferences, key: String, id: String) = edit(prefs) { o ->
+        (o.optJSONObject(key) ?: JSONObject().also { o.put(key, it) }).put(id, System.currentTimeMillis())
+    }
+
+    fun clear(prefs: SharedPreferences, key: String, id: String) = edit(prefs) { o -> o.optJSONObject(key)?.remove(id) }
+
+    fun edit(prefs: SharedPreferences, change: (JSONObject) -> Unit) {
+        val o = all(prefs)
+        change(o)
+        // Keep only the last 90 days of removals
+        val cutoff = System.currentTimeMillis() - 90L * 86_400_000
+        o.keys().forEach { k -> o.optJSONObject(k)?.let { m -> m.keys().asSequence().toList().forEach { if (m.optLong(it) < cutoff) m.remove(it) } } }
+        prefs.edit().putString(PREF, o.toString()).apply()
     }
 }
 
@@ -58,11 +92,12 @@ internal fun videosFromJson(arr: JSONArray): List<Video> = (0 until arr.length()
     )
 }
 
-internal fun videosToJson(list: List<Video>): JSONArray {
+internal fun videosToJson(list: List<Video>, at: (Video) -> Long = { 0L }): JSONArray {
     val arr = JSONArray()
     list.forEach {
         arr.put(
             JSONObject()
+                .put("at", at(it))
                 .put("url", it.url)
                 .put("title", it.title)
                 .put("channel", it.channel)
@@ -77,7 +112,7 @@ internal fun videosToJson(list: List<Video>): JSONArray {
 }
 
 /** A playlist the user made on the TV. */
-data class MyPlaylist(val id: String, val name: String, val videos: List<Video>)
+data class MyPlaylist(val id: String, val name: String, val videos: List<Video>, val modifiedAt: Long = System.currentTimeMillis())
 
 /**
  * Local-only library of the *current profile*: history, resume positions, watch later, likes,
@@ -103,7 +138,18 @@ object History {
 
     fun init(context: Context) = switchTo(context, Profiles.current.prefsName)
 
+    private var currentPrefsName = "history"
+
+    /** Re-reads the current profile (after a sync changed its stored data). */
+    fun reload(context: Context) = switchTo(context, currentPrefsName)
+
+    fun prefsFor(context: Context, prefsName: String): SharedPreferences =
+        context.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+
+    val currentPrefs get() = currentPrefsName
+
     fun switchTo(context: Context, prefsName: String) {
+        currentPrefsName = prefsName
         prefs = context.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
         progress.clear()
         subscriptions.clear()
@@ -118,20 +164,24 @@ object History {
             val dur = o.optLong("d")
             if (dur > 0) progress[k] = (o.optLong("p").toFloat() / dur).coerceIn(0f, 1f)
         }
+        subAddedAt.clear()
         val subs = JSONArray(prefs.getString("subs", "[]"))
         subscriptions += (0 until subs.length()).map {
             val o = subs.getJSONObject(it)
+            subAddedAt[o.getString("url")] = o.optLong("at", 1_000_000L - it)
             Channel(o.getString("url"), o.getString("name"), o.optString("avatar").ifEmpty { null })
         }
         val pls = JSONArray(prefs.getString("playlists", "[]"))
+        savedAt.clear()
         savedPlaylists += (0 until pls.length()).map {
             val o = pls.getJSONObject(it)
+            savedAt[o.getString("url")] = o.optLong("at", 1_000_000L - it)
             Playlist(o.getString("url"), o.getString("title"), o.optString("channel"), o.optString("thumb").ifEmpty { null }, o.optLong("count", -1))
         }
         val mine = JSONArray(prefs.getString("my_playlists", "[]"))
         myPlaylists += (0 until mine.length()).map {
             val o = mine.getJSONObject(it)
-            MyPlaylist(o.getString("id"), o.getString("name"), videosFromJson(o.optJSONArray("videos") ?: JSONArray()))
+            MyPlaylist(o.getString("id"), o.getString("name"), videosFromJson(o.optJSONArray("videos") ?: JSONArray()), o.optLong("at", 0))
         }
         generation++
     }
@@ -153,7 +203,7 @@ object History {
     fun savePosition(url: String, posMs: Long, durMs: Long) {
         if (durMs <= 0) return
         val all = JSONObject(prefs.getString("positions", "{}")!!)
-        all.put(url, JSONObject().put("p", posMs).put("d", durMs))
+        all.put(url, JSONObject().put("p", posMs).put("d", durMs).put("u", System.currentTimeMillis()))
         while (all.length() > 300) all.remove(all.keys().next())
         prefs.edit().putString("positions", all.toString()).apply()
         progress[url] = (posMs.toFloat() / durMs).coerceIn(0f, 1f)
@@ -171,7 +221,14 @@ object History {
     fun isSubscribed(url: String?) = url != null && subscriptions.any { it.url == url }
 
     fun toggleSubscription(c: Channel) {
-        if (isSubscribed(c.url)) subscriptions.removeAll { it.url == c.url } else subscriptions.add(0, c.copy(subscribers = -1))
+        if (isSubscribed(c.url)) {
+            subscriptions.removeAll { it.url == c.url }
+            Tombstones.add(prefs, "subs", c.url)
+        } else {
+            subscriptions.add(0, c.copy(subscribers = -1))
+            subAddedAt[c.url] = System.currentTimeMillis()
+            Tombstones.clear(prefs, "subs", c.url)
+        }
         saveSubscriptions()
     }
 
@@ -180,6 +237,8 @@ object History {
         val known = subscriptions.map { it.url }.toHashSet()
         val fresh = channels.distinctBy { it.url }.filter { it.url !in known }
         subscriptions.addAll(fresh)
+        val now = System.currentTimeMillis()
+        fresh.forEach { subAddedAt[it.url] = now; Tombstones.clear(prefs, "subs", it.url) }
         saveSubscriptions()
         Recommender.invalidate()
         YouTube.fillMissingAvatars()
@@ -195,10 +254,12 @@ object History {
         }
     }
 
+    private val subAddedAt = HashMap<String, Long>()
+
     private fun saveSubscriptions() {
         val arr = JSONArray()
         subscriptions.forEach {
-            arr.put(JSONObject().put("url", it.url).put("name", it.name).put("avatar", it.avatar ?: ""))
+            arr.put(JSONObject().put("url", it.url).put("name", it.name).put("avatar", it.avatar ?: "").put("at", subAddedAt[it.url] ?: 0L))
         }
         prefs.edit().putString("subs", arr.toString()).apply()
     }
@@ -207,11 +268,20 @@ object History {
 
     fun isSaved(p: Playlist) = savedPlaylists.any { it.url == p.url }
 
+    private val savedAt = HashMap<String, Long>()
+
     fun togglePlaylist(p: Playlist) {
-        if (isSaved(p)) savedPlaylists.removeAll { it.url == p.url } else savedPlaylists.add(0, p)
+        if (isSaved(p)) {
+            savedPlaylists.removeAll { it.url == p.url }
+            Tombstones.add(prefs, "playlists", p.url)
+        } else {
+            savedPlaylists.add(0, p)
+            savedAt[p.url] = System.currentTimeMillis()
+            Tombstones.clear(prefs, "playlists", p.url)
+        }
         val arr = JSONArray()
         savedPlaylists.forEach {
-            arr.put(JSONObject().put("url", it.url).put("title", it.title).put("channel", it.channel).put("thumb", it.thumbnail ?: "").put("count", it.count))
+            arr.put(JSONObject().put("url", it.url).put("title", it.title).put("channel", it.channel).put("thumb", it.thumbnail ?: "").put("count", it.count).put("at", savedAt[it.url] ?: 0L))
         }
         prefs.edit().putString("playlists", arr.toString()).apply()
     }
@@ -231,19 +301,20 @@ object History {
 
     fun deletePlaylist(id: String) {
         myPlaylists.removeAll { it.id == id }
+        Tombstones.add(prefs, "my_playlists", id)
         saveMyPlaylists()
     }
 
     private fun updatePlaylist(id: String, change: (List<Video>) -> List<Video>) {
         val i = myPlaylists.indexOfFirst { it.id == id }
         if (i < 0) return
-        myPlaylists[i] = myPlaylists[i].copy(videos = change(myPlaylists[i].videos))
+        myPlaylists[i] = myPlaylists[i].copy(videos = change(myPlaylists[i].videos), modifiedAt = System.currentTimeMillis())
         saveMyPlaylists()
     }
 
     private fun saveMyPlaylists() {
         val arr = JSONArray()
-        myPlaylists.forEach { arr.put(JSONObject().put("id", it.id).put("name", it.name).put("videos", videosToJson(it.videos))) }
+        myPlaylists.forEach { arr.put(JSONObject().put("id", it.id).put("name", it.name).put("at", it.modifiedAt).put("videos", videosToJson(it.videos))) }
         prefs.edit().putString("my_playlists", arr.toString()).apply()
     }
 

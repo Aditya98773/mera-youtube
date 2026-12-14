@@ -20,10 +20,11 @@ import java.util.concurrent.TimeUnit
  *  - import your subscriptions from Google Takeout (subscriptions.csv) into the current profile.
  * Only reachable from your home network.
  */
-class PhoneServer private constructor() : NanoHTTPD(PORT) {
+class PhoneServer private constructor(private val context: android.content.Context) : NanoHTTPD(PORT) {
 
     override fun serve(session: IHTTPSession): Response = try {
         when {
+            session.uri.startsWith("/api/") -> api(session)
             session.method == Method.GET && session.uri == "/" -> html(page())
             session.method == Method.POST && session.uri == "/play" -> {
                 val form = form(session)
@@ -64,6 +65,90 @@ class PhoneServer private constructor() : NanoHTTPD(PORT) {
         }
     } catch (e: Exception) {
         html(page("Something went wrong: ${e.message}"))
+    }
+
+    // ------------------------------------------------------------------ JSON API for the phone app
+
+    private fun json(o: Any) = newFixedLengthResponse(Response.Status.OK, "application/json; charset=utf-8", o.toString())
+
+    private fun body(session: IHTTPSession): String {
+        val files = HashMap<String, String>()
+        session.parseBody(files)
+        return files["postData"].orEmpty()
+    }
+
+    private fun profileFor(session: IHTTPSession) =
+        Profiles.all.firstOrNull { it.id == session.parms["profile"] } ?: Profiles.current
+
+    private fun api(session: IHTTPSession): Response = when (session.uri) {
+        "/api/info" -> json(
+            org.json.JSONObject()
+                .put("name", "Mera Youtube on " + android.os.Build.MODEL)
+                .put("version", com.aditya.adfreetube.AppInfo.versionName)
+                .put("current", Profiles.current.id)
+                .put("profiles", org.json.JSONArray().apply {
+                    Profiles.all.forEach { put(org.json.JSONObject().put("id", it.id).put("name", it.name).put("color", it.color)) }
+                })
+        )
+        "/api/sync" -> {
+            val p = profileFor(session)
+            val prefs = History.prefsFor(context, p.prefsName)
+            if (session.method == Method.POST) {
+                val incoming = org.json.JSONObject(body(session))
+                val changed = com.aditya.adfreetube.data.Sync.merge(prefs, incoming)
+                if (changed && p.prefsName == History.currentPrefs) onMain { History.reload(context) }
+            }
+            json(com.aditya.adfreetube.data.Sync.export(prefs))
+        }
+        "/api/play" -> {
+            val o = org.json.JSONObject(body(session))
+            val id = videoId(o.optString("videoId"))
+            if (id != null) onMain {
+                AppBus.send(AppBus.Event.Play(Video("https://www.youtube.com/watch?v=$id", o.optString("title"), o.optString("channel"), o.optString("thumbnail").ifEmpty { null }, -1), startMs = o.optLong("startMs")))
+            }
+            json(org.json.JSONObject().put("ok", id != null))
+        }
+        "/api/control" -> {
+            val o = org.json.JSONObject(body(session))
+            onMain { control(o.optString("action"), o.optLong("ms")) }
+            json(status())
+        }
+        "/api/status" -> json(status())
+        else -> newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Not found")
+    }
+
+    private fun control(action: String, ms: Long) {
+        val c = Lounge.controller
+        val audio = context.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager
+        when (action) {
+            "play" -> c?.play()
+            "pause" -> c?.pause()
+            "toggle" -> c?.let { if (it.snapshot().first == 1) it.pause() else it.play() }
+            "seek" -> c?.seekTo(ms)
+            "forward" -> c?.let { it.seekTo(it.snapshot().second + 10_000) }
+            "back" -> c?.let { it.seekTo((it.snapshot().second - 10_000).coerceAtLeast(0)) }
+            "stop" -> c?.stop()
+            "volumeUp" -> audio.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_RAISE, android.media.AudioManager.FLAG_SHOW_UI)
+            "volumeDown" -> audio.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_LOWER, android.media.AudioManager.FLAG_SHOW_UI)
+        }
+    }
+
+    private fun status(): org.json.JSONObject {
+        val o = org.json.JSONObject()
+        val c = Lounge.controller
+        val np = TvLink.nowPlaying
+        if (c != null) {
+            val snap = onMain { c.snapshot() }
+            if (snap != null) o.put("state", snap.first).put("position", snap.second).put("duration", snap.third)
+            o.put("videoId", c.videoId)
+        } else {
+            o.put("state", -1)
+        }
+        if (np != null && c != null && np.videoId == c.videoId) o.put("title", np.title).put("channel", np.channel).put("thumbnail", np.thumbnail ?: "")
+        val audio = context.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager
+        val max = audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        o.put("volume", audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) * 100 / max)
+        return o
     }
 
     private fun form(session: IHTTPSession): Map<String, String> {
@@ -114,17 +199,38 @@ $note
     }
 
     companion object {
-        const val PORT = 8765
+        const val PORT = TvLink.PORT
         private var instance: PhoneServer? = null
+        private var nsd: android.net.nsd.NsdManager? = null
+        private var nsdListener: android.net.nsd.NsdManager.RegistrationListener? = null
 
-        fun start() {
+        fun start(context: android.content.Context) {
             if (instance != null) return
-            instance = runCatching { PhoneServer().also { it.start(SOCKET_READ_TIMEOUT, true) } }.getOrNull()
+            instance = runCatching { PhoneServer(context.applicationContext).also { it.start(SOCKET_READ_TIMEOUT, true) } }.getOrNull()
+            // Announce the TV on the Wi-Fi so the phone app finds it without any code.
+            runCatching {
+                val info = android.net.nsd.NsdServiceInfo().apply {
+                    serviceName = "Mera Youtube " + android.os.Build.MODEL
+                    serviceType = TvLink.SERVICE_TYPE
+                    port = PORT
+                }
+                val listener = object : android.net.nsd.NsdManager.RegistrationListener {
+                    override fun onServiceRegistered(i: android.net.nsd.NsdServiceInfo) {}
+                    override fun onRegistrationFailed(i: android.net.nsd.NsdServiceInfo, code: Int) {}
+                    override fun onServiceUnregistered(i: android.net.nsd.NsdServiceInfo) {}
+                    override fun onUnregistrationFailed(i: android.net.nsd.NsdServiceInfo, code: Int) {}
+                }
+                nsd = context.getSystemService(android.content.Context.NSD_SERVICE) as android.net.nsd.NsdManager
+                nsd?.registerService(info, android.net.nsd.NsdManager.PROTOCOL_DNS_SD, listener)
+                nsdListener = listener
+            }
         }
 
         fun stop() {
             instance?.stop()
             instance = null
+            runCatching { nsdListener?.let { nsd?.unregisterService(it) } }
+            nsdListener = null
         }
 
         /** e.g. http://192.168.1.36:8765, or null when the TV isn't on a network. */

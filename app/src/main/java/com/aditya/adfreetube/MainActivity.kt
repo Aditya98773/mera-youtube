@@ -201,7 +201,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        com.aditya.adfreetube.remote.PhoneServer.start()
+        com.aditya.adfreetube.remote.PhoneServer.start(this)
         com.aditya.adfreetube.remote.Lounge.start()
         com.aditya.adfreetube.data.YouTube.fillMissingAvatars()
     }
