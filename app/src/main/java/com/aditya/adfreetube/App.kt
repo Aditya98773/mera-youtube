@@ -21,6 +21,7 @@ class App : Application(), ImageLoaderFactory {
         AppInfo.apkAsset = "mera-youtube.apk"
         AppInfo.updateJson = "update.json"
         AppInfo.isTv = true
+        com.aditya.adfreetube.player.StreamPicker.portraitCap = true
         CrashLog.install(this)
         // Recommendations, trending and search tuned for India (Hindi + English content).
         NewPipe.init(OkHttpDownloader.instance, Localization("en", "IN"), ContentCountry("IN"))

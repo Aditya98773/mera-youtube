@@ -31,34 +31,48 @@ object StreamPicker {
     class Choice(val source: MediaSource, val label: String, val height: Int, val hasCaptions: Boolean)
 
     /** Heights the user can pick in the quality menu. */
+    /**
+     * Many TV decoders (e.g. Realtek) claim support for 1080x1920 portrait video but fail on it, so on
+     * TVs vertical videos (Shorts) are capped at 1088px tall. Phones play them in full quality.
+     */
+    var portraitCap = true
+
+    /** Title/channel/artwork shown on the phone's notification and lock screen. */
+    private fun item(uri: String, meta: androidx.media3.common.MediaMetadata?, mime: String? = null, subs: List<MediaItem.SubtitleConfiguration> = emptyList()) =
+        MediaItem.Builder().setUri(uri).apply {
+            if (mime != null) setMimeType(mime)
+            if (meta != null) setMediaMetadata(meta)
+            if (subs.isNotEmpty()) setSubtitleConfigurations(subs)
+        }.build()
+
     fun qualities(info: StreamInfo): List<Int> =
         info.videoOnlyStreams
-            .filter { it.isUsable() && it.quality() > 0 && codecRank(it) >= 0 && !(it.height > it.width && it.height > 1088) }
+            .filter { it.isUsable() && it.quality() > 0 && codecRank(it) >= 0 && !(portraitCap && it.height > it.width && it.height > 1088) }
             .map { it.quality() }
             .distinct()
             .sortedDescending()
 
     /** Sound only (songs, podcasts): downloads just the audio track, so it's light on data and the TV. */
-    fun pickAudioOnly(info: StreamInfo): Choice? {
+    fun pickAudioOnly(info: StreamInfo, meta: androidx.media3.common.MediaMetadata? = null): Choice? {
         val isLive = info.streamType == StreamType.LIVE_STREAM || info.streamType == StreamType.AUDIO_LIVE_STREAM
         if (isLive) return null
         val audio = bestAudio(info.audioStreams) ?: return null
         val source = ProgressiveMediaSource.Factory(YoutubeDataSource.Factory())
-            .createMediaSource(MediaItem.fromUri(audio.content))
+            .createMediaSource(item(audio.content, meta))
         return Choice(source, "Audio", 0, false)
     }
 
-    fun pick(context: Context, info: StreamInfo, maxHeight: Int = 1080): Choice {
+    fun pick(context: Context, info: StreamInfo, maxHeight: Int = 1080, meta: androidx.media3.common.MediaMetadata? = null): Choice {
         val isLive = info.streamType == StreamType.LIVE_STREAM ||
             info.streamType == StreamType.AUDIO_LIVE_STREAM
-        if (isLive && !info.hlsUrl.isNullOrEmpty()) return hls(info.hlsUrl)
+        if (isLive && !info.hlsUrl.isNullOrEmpty()) return hls(info.hlsUrl, meta)
 
         val progressive = ProgressiveMediaSource.Factory(YoutubeDataSource.Factory())
 
         // Many TV decoders (e.g. Realtek) claim support for 1080x1920 portrait video but fail on it,
         // so vertical videos (Shorts) are capped at 1088px tall (480x854).
         val usable = info.videoOnlyStreams.filter {
-            it.isUsable() && it.quality() > 0 && codecRank(it) >= 0 && !(it.height > it.width && it.height > 1088)
+            it.isUsable() && it.quality() > 0 && codecRank(it) >= 0 && !(portraitCap && it.height > it.width && it.height > 1088)
         }
         val video = usable
             .filter { it.quality() <= maxHeight }
@@ -69,17 +83,13 @@ object StreamPicker {
 
         if (video != null && audio != null) {
             // DefaultMediaSourceFactory side-loads the caption track next to the video.
-            val videoItem = MediaItem.Builder()
-                .setUri(video.content)
-                .setMimeType(MimeTypes.VIDEO_MP4)
-                .setSubtitleConfigurations(listOfNotNull(captions))
-                .build()
+            val videoItem = item(video.content, meta, MimeTypes.VIDEO_MP4, listOfNotNull(captions))
             val merged = MergingMediaSource(
                 true,
                 DefaultMediaSourceFactory(context)
                     .setDataSourceFactory(YoutubeDataSource.Factory())
                     .createMediaSource(videoItem),
-                progressive.createMediaSource(MediaItem.fromUri(audio.content)),
+                progressive.createMediaSource(item(audio.content, meta)),
             )
             return Choice(merged, "${video.quality()}p${if (video.fps > 30) video.fps else ""}", video.quality(), captions != null)
         }
@@ -90,21 +100,21 @@ object StreamPicker {
             .maxByOrNull { it.quality() }
             ?.let {
                 return Choice(
-                    progressive.createMediaSource(MediaItem.fromUri(it.content)),
+                    progressive.createMediaSource(item(it.content, meta)),
                     "${it.quality()}p",
                     it.quality(),
                     false,
                 )
             }
 
-        if (!info.hlsUrl.isNullOrEmpty()) return hls(info.hlsUrl)
+        if (!info.hlsUrl.isNullOrEmpty()) return hls(info.hlsUrl, meta)
         error("No playable stream found for this video")
     }
 
-    private fun hls(url: String) = Choice(
+    private fun hls(url: String, meta: androidx.media3.common.MediaMetadata? = null) = Choice(
         HlsMediaSource.Factory(
             DefaultHttpDataSource.Factory().setUserAgent(OkHttpDownloader.USER_AGENT)
-        ).createMediaSource(MediaItem.fromUri(url)),
+        ).createMediaSource(item(url, meta)),
         "Live",
         0,
         false,
@@ -134,6 +144,18 @@ object StreamPicker {
 
     private fun org.schabi.newpipe.extractor.stream.Stream.isUsable() =
         isUrl && deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP
+
+    /** Streams to save for offline viewing: best H.264 video up to [maxHeight] + best M4A audio. */
+    fun downloadStreams(info: StreamInfo, maxHeight: Int): Pair<VideoStream?, AudioStream?> {
+        val usable = info.videoOnlyStreams.filter {
+            it.isUsable() && it.quality() > 0 && it.codec.orEmpty().startsWith("avc")
+        }
+        val video = usable.filter { it.quality() <= maxHeight }.maxByOrNull { it.quality() }
+            ?: usable.minByOrNull { it.quality() }
+        val audio = info.audioStreams.filter { it.isUsable() && it.format == MediaFormat.M4A }.maxByOrNull { it.averageBitrate }
+            ?: bestAudio(info.audioStreams)
+        return video to audio
+    }
 
     private fun bestAudio(streams: List<AudioStream>): AudioStream? {
         val usable = streams.filter { it.isUsable() }

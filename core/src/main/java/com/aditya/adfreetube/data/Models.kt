@@ -32,6 +32,18 @@ data class Playlist(
 
 data class Channel(val url: String, val name: String, val avatar: String?, val subscribers: Long = -1)
 
+data class Comment(
+    val author: String,
+    val avatar: String?,
+    val text: String,
+    val likes: String,
+    val time: String,
+    val replyCount: Int,
+    val pinned: Boolean,
+    val hearted: Boolean,
+    val repliesPage: org.schabi.newpipe.extractor.Page?,
+)
+
 data class VideoRow(val title: String, val videos: List<Video>, val shorts: Boolean = false)
 
 /** One page of results plus a loader for the next page (null when there are no more). */

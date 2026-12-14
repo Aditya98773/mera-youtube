@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Mera Youtube brand palette -->
+    <color name="brand_primary">#FFFF3030</color>
+    <color name="brand_background">#FF101010</color>
+    <color name="brand_text">#FFFFFFFF</color>
+    <!-- Dark tone of the logo artwork itself, so the icon/banner background blends with it seamlessly -->
+    <color name="logo_background">#FF0A0A0B</color>
+</resources>

@@ -226,6 +226,39 @@ object YouTube {
         runCatching { service.suggestionExtractor.suggestionList(query) }.getOrDefault(emptyList())
     }
 
+    // ---------------------------------------------------------------- Comments
+
+    /** Comments under a video (first page + loader for more). Replies load with [replies]. */
+    suspend fun comments(videoUrl: String): Pair<Int, Paged<Comment>> = withContext(Work) {
+        val info = org.schabi.newpipe.extractor.comments.CommentsInfo.getInfo(service, videoUrl)
+        if (info.isCommentsDisabled) return@withContext 0 to Paged(emptyList<Comment>(), null)
+        fun page(items: List<org.schabi.newpipe.extractor.comments.CommentsInfoItem>, next: Page?): Paged<Comment> =
+            Paged(items.map { it.toComment() }, if (next != null && Page.isValid(next)) ({
+                withContext(Work) {
+                    val p = org.schabi.newpipe.extractor.comments.CommentsInfo.getMoreItems(service, info, next)
+                    page(p.items, p.nextPage)
+                }
+            }) else null)
+        info.commentsCount to page(info.relatedItems, info.nextPage)
+    }
+
+    suspend fun replies(videoUrl: String, comment: Comment): List<Comment> = withContext(Work) {
+        val page = comment.repliesPage ?: return@withContext emptyList()
+        org.schabi.newpipe.extractor.comments.CommentsInfo.getMoreItems(service, videoUrl, page).items.map { it.toComment() }
+    }
+
+    private fun org.schabi.newpipe.extractor.comments.CommentsInfoItem.toComment() = Comment(
+        author = uploaderName.orEmpty(),
+        avatar = uploaderAvatars.best(68),
+        text = runCatching { android.text.Html.fromHtml(commentText.content, android.text.Html.FROM_HTML_MODE_COMPACT).toString().trim() }.getOrDefault(""),
+        likes = textualLikeCount?.takeIf { it.isNotBlank() } ?: likeCount.takeIf { it >= 0 }?.let { formatCount(it.toLong()) }.orEmpty(),
+        time = textualUploadDate.orEmpty(),
+        replyCount = replyCount.coerceAtLeast(0),
+        pinned = isPinned,
+        hearted = isHeartedByUploader,
+        repliesPage = replies,
+    )
+
     // ---------------------------------------------------------------- Channels & playlists
 
     private val channelCache = mutableMapOf<String, ChannelPage>()
