@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -102,7 +103,7 @@ fun PlayerSurface(modifier: Modifier, controls: Boolean, onFullscreen: ((Boolean
                 layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                 setBackgroundColor(android.graphics.Color.BLACK)
                 setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
-                setShowNextButton(true)
+                setShowNextButton(false)
                 setShowPreviousButton(false)
                 setShowSubtitleButton(true)
                 controllerShowTimeoutMs = 3000
@@ -163,7 +164,7 @@ fun WatchScreen(fullscreen: Boolean, onFullscreen: (Boolean) -> Unit) {
         }
 
         val upNext = PlayerHolder.queue.ifEmpty { PlayerHolder.related }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        LazyColumn(Modifier.fillMaxSize().navigationBarsPadding(), contentPadding = PaddingValues(bottom = 24.dp)) {
             item("title") {
                 Column(Modifier.clickable { descOpen = !descOpen }.padding(12.dp)) {
                     Text(v.title, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = if (descOpen) 10 else 2, overflow = TextOverflow.Ellipsis)

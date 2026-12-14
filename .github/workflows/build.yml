@@ -53,13 +53,15 @@ jobs:
           echo "version=$(grep -o 'NewPipeExtractor:v[0-9.]*' core/build.gradle.kts | cut -d: -f2)" >> "$GITHUB_OUTPUT"
 
       - name: Build
-        run: ./gradlew :app:assembleRelease --no-daemon --console=plain
+        run: ./gradlew :app:assembleRelease :phone:assembleRelease --no-daemon --console=plain
 
       - name: Check the signing key matches the installed app
         run: |
-          got=$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs app/build/outputs/apk/release/app-release.apk | grep -m1 SHA-256 | awk '{print $NF}')
-          echo "signed with $got"
-          test "$got" = "639bf94c023f53408e54a59ee085175ba5b6784d536c503125b3db6fe2c0b8ae" || { echo "::error::Wrong signing key, refusing to publish"; exit 1; }
+          for apk in app/build/outputs/apk/release/app-release.apk phone/build/outputs/apk/release/phone-release.apk; do
+            got=$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" | grep -m1 SHA-256 | awk '{print $NF}')
+            echo "$apk signed with $got"
+            test "$got" = "639bf94c023f53408e54a59ee085175ba5b6784d536c503125b3db6fe2c0b8ae" || { echo "::error::Wrong signing key, refusing to publish"; exit 1; }
+          done
 
       - name: Save the extractor bump
         if: steps.extractor.outputs.bumped == 'true'
@@ -96,5 +98,14 @@ jobs:
                 --arg commit "${{ steps.decide.outputs.commit }}" --arg extractor "${{ steps.extractor.outputs.version }}" \
                 '{versionCode:$code, versionName:$name, notes:$notes, commit:$commit, extractor:$extractor}' > update.json
           cat update.json
-          gh release create "build-$code" mera-youtube.apk update.json \
+          # Phone app
+          papk=phone/build/outputs/apk/release/phone-release.apk
+          pbadging=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$papk" | head -1)
+          pcode=$(echo "$pbadging" | sed -E "s/.*versionCode='([0-9]+)'.*/\1/")
+          pname=$(echo "$pbadging" | sed -E "s/.*versionName='([^']+)'.*/\1/")
+          cp "$papk" mera-youtube-phone.apk
+          jq -n --argjson code "$pcode" --arg name "$pname" --arg notes "$notes" --arg commit "${{ steps.decide.outputs.commit }}" \
+                '{versionCode:$code, versionName:$name, notes:$notes, commit:$commit}' > phone-update.json
+          cat phone-update.json
+          gh release create "build-$code" mera-youtube.apk update.json mera-youtube-phone.apk phone-update.json \
             --title "Mera Youtube $name" --notes "$notes (YouTube library ${{ steps.extractor.outputs.version }})" --latest

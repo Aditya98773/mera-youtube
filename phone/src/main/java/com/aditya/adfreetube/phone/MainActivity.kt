@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -261,8 +262,10 @@ class MainActivity : ComponentActivity() {
         BackHandler(enabled = !(playerOpen && PlayerHolder.expanded) && stack.isEmpty() && tab != Tab.Home) { tab = Tab.Home }
 
         androidx.compose.runtime.CompositionLocalProvider(LocalNav provides nav) {
-            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-                Column(Modifier.fillMaxSize()) {
+          // Surface gives every Text/Icon the theme's text colour (white on dark, black on light).
+          Surface(color = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onBackground, modifier = Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize()) {
+                Column(Modifier.fillMaxSize().then(if (stack.isNotEmpty()) Modifier.navigationBarsPadding() else Modifier)) {
                     Box(Modifier.weight(1f).fillMaxWidth().statusBarsPadding()) {
                         when (val s = stack.lastOrNull()) {
                             null -> Column {
@@ -304,6 +307,7 @@ class MainActivity : ComponentActivity() {
                 }
                 menuFor?.let { VideoMenuSheet(it, onDismiss = { menuFor = null }) }
             }
+          }
         }
     }
 
