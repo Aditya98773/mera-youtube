@@ -89,6 +89,8 @@ object YouTube {
             try {
                 if (prefetch) prefetchGate.withPermit { StreamInfo.getInfo(service, url) } else StreamInfo.getInfo(service, url)
             } catch (e: Exception) {
+                // Background preloads have no caller awaiting them, so handle verification here too.
+                if (isBotCheck(e)) botCheckUntil = System.currentTimeMillis() + 30 * 60_000
                 synchronized(streamCache) { streamCache.remove(url) }
                 throw e
             }
@@ -127,7 +129,6 @@ object YouTube {
             streamDeferred(url, prefetch = false).await()
         } catch (e: Exception) {
             synchronized(streamCache) { streamCache.remove(url) }
-            if (isBotCheck(e)) botCheckUntil = System.currentTimeMillis() + 30 * 60_000
             throw e
         }
     }

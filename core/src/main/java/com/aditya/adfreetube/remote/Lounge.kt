@@ -65,7 +65,8 @@ object Lounge {
     @Volatile private var generation = 0
 
     // ---- session
-    private var screenId = ""
+    private data class Screen(val id: String, val secret: String)
+    private lateinit var screen: Screen
     private var deviceId = ""
     private var loungeToken = ""
     private var tokenExpires = 0L
@@ -91,7 +92,6 @@ object Lounge {
         appContext = context.applicationContext
         prefs = appContext.getSharedPreferences("cast", Context.MODE_PRIVATE)
         deviceId = prefs.getString("device_id", null) ?: UUID.randomUUID().toString().also { prefs.edit().putString("device_id", it).apply() }
-        screenId = prefs.getString("screen_id", "").orEmpty()
     }
 
     var enabled: Boolean
@@ -119,18 +119,23 @@ object Lounge {
 
     /** Fetches a fresh 12-digit "Link with TV code" (valid ~5 minutes). */
     fun refreshPairingCode() {
+        pairingCode = null
+        val gen = generation
         sender.execute {
             runCatching {
                 ensureScreen()
                 val body = FormBody.Builder()
                     .add("access_type", "permanent").add("app", APP).add("lounge_token", loungeToken)
-                    .add("screen_id", screenId).add("screen_name", NAME).add("device_id", deviceId).build()
+                    .add("screen_id", screen.id).add("screen_name", NAME).add("device_id", deviceId)
+                    .add("screenId", screen.id).add("screenIdSecret", screen.secret)
+                    .add("enforce_screen_id_secret_validation", "true").build()
                 val code = http.newCall(Request.Builder().url("$BASE/pairing/get_pairing_code?ctx=pair").post(body).build())
-                    .execute().use { it.body!!.string().trim() }
-                if (code.length == 12 && code.all(Char::isDigit)) {
-                    main.post { pairingCode = code.chunked(3).joinToString(" ") }
-                }
-            }.onFailure { Log.w(TAG, "pairing code", it) }
+                    .execute().use { check(it.isSuccessful); it.body!!.string().trim() }
+                check(code.length == 12 && code.all(Char::isDigit))
+                main.post { if (running && gen == generation) pairingCode = code.chunked(3).joinToString(" ") }
+            }.onFailure {
+                main.post { if (running && gen == generation) pairingCode = "Select New code to retry" }
+            }
         }
     }
 
@@ -149,7 +154,7 @@ object Lounge {
                 Log.i(TAG, "session expired, re-binding")
                 sid = null
             } catch (e: Exception) {
-                Log.w(TAG, "connection problem", e)
+                Log.w(TAG, "connection problem: ${e.javaClass.simpleName}")
                 setStatus("Reconnecting…")
                 sid = null
                 Thread.sleep(backoff)
@@ -160,24 +165,43 @@ object Lounge {
 
     private class SessionExpired : Exception()
 
-    private fun ensureScreen() {
-        if (screenId.isEmpty()) {
-            screenId = http.newCall(Request.Builder().url("$BASE/pairing/generate_screen_id").build())
-                .execute().use { it.body!!.string().trim() }
-            prefs.edit().putString("screen_id", screenId).apply()
+    // The old plain screen ID has no matching secret. Register once and keep both
+    // values together in private, device-local storage, outside Android backups.
+    private fun loadScreen(): Screen {
+        val file = android.util.AtomicFile(java.io.File(appContext.noBackupFilesDir, "cast-screen.json"))
+        fun decode(json: JSONObject): Screen = Screen(json.getString("screenId"), json.getString("screenIdSecret"))
+            .also { require(it.id.isNotBlank() && it.secret.isNotBlank()) }
+        runCatching { decode(JSONObject(file.readFully().decodeToString())) }.getOrNull()?.let { return it }
+        val request = Request.Builder().url("$BASE/pairing/generate_screen_id?enable_screen_id_secret_generation=true").build()
+        val fresh = http.newCall(request).execute().use {
+            check(it.isSuccessful)
+            decode(JSONObject(it.body!!.string()))
         }
+        val out = file.startWrite()
+        try {
+            out.write(JSONObject().put("screenId", fresh.id).put("screenIdSecret", fresh.secret).toString().toByteArray())
+            file.finishWrite(out)
+        } catch (e: Exception) {
+            file.failWrite(out)
+            throw e
+        }
+        return fresh
+    }
+
+    @Synchronized private fun ensureScreen() {
+        if (!::screen.isInitialized) screen = loadScreen()
         if (loungeToken.isEmpty() || System.currentTimeMillis() > tokenExpires - 10 * 60_000) {
-            val body = FormBody.Builder().add("screen_ids", screenId).build()
+            val body = FormBody.Builder().add("screen_ids", screen.id).build()
             val json = http.newCall(Request.Builder().url("$BASE/pairing/get_lounge_token_batch").post(body).build())
                 .execute().use { JSONObject(it.body!!.string()) }
             val screen = json.getJSONArray("screens").getJSONObject(0)
             loungeToken = screen.getString("loungeToken")
             tokenExpires = screen.optLong("expiration", System.currentTimeMillis() + 3_600_000)
-            sid = null
         }
     }
 
     private fun common(): MutableMap<String, String> = linkedMapOf(
+        "screenId" to screen.id, "screenIdSecret" to screen.secret, "enforce_screen_id_secret_validation" to "true",
         "device" to "LOUNGE_SCREEN", "id" to deviceId, "obfuscatedGaiaId" to "", "name" to NAME, "app" to APP,
         "theme" to "cl", "capabilities" to "dsp,mic,dpa,ntb", "cst" to "m", "mdxVersion" to "2",
         "loungeIdToken" to loungeToken, "VER" to "8", "v" to "2",
@@ -373,7 +397,7 @@ object Lounge {
                     put("AID", aid.toString()); put("gsessionid", gsessionid!!)
                 }
                 http.newCall(Request.Builder().url(bindUrl(params)).post(form.build()).build()).execute().close()
-            }.onFailure { Log.w(TAG, "send failed", it) }
+            }.onFailure { Log.w(TAG, "send failed: ${it.javaClass.simpleName}") }
         }
     }
 

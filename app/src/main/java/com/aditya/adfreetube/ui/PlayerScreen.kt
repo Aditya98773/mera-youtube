@@ -685,9 +685,9 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
         if (blocked) BlockedVideoPanel(url, video.title, video.thumbnail, onBack = onExit)
         if (botCheck) BlockedVideoPanel(
             url, video.title, video.thumbnail, onBack = onExit,
-            headline = "YouTube is asking this TV to prove it's not a robot",
-            detail = "This happens to ad-free apps now and then and usually clears by itself within a few hours. " +
-                "Restarting your Wi-Fi router often fixes it straight away. Until then you can watch this video in the YouTube app (it shows ads).",
+            headline = "YouTube needs to verify you're not a robot",
+            detail = "Mera Youtube can't complete this check. Open the video in the official YouTube app " +
+                "and sign in if asked. That app may show ads.",
         )
     }
 }
