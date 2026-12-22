@@ -10,6 +10,8 @@ import android.view.WindowManager
 import android.view.View
 import android.widget.LinearLayout
 import com.aditya.adfreetube.data.Video
+import com.aditya.adfreetube.data.History
+import org.json.JSONArray
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberUpdatedState
@@ -60,6 +62,27 @@ internal fun EmbeddedPlayer(url: String, startMs: Long = 0, onStep: ((Int) -> Un
             }
         }
         lifecycle.addObserver(observer)
+        var recorded = false
+        val saveProgress = object : Runnable {
+            override fun run() {
+                if (video == null || video.isLive || !web.isAttachedToWindow) return
+                web.evaluateJavascript("(function(){const p=window.player;return p?.getPlayerState?.()===1?[p.getCurrentTime(),p.getDuration()]:[]})()") { raw ->
+                    if (!web.isAttachedToWindow) return@evaluateJavascript
+                    val data = runCatching { JSONArray(raw) }.getOrNull() ?: return@evaluateJavascript
+                    val position = data.optLong(0, 0)
+                    val duration = data.optLong(1, 0)
+                    if (position > 0 && duration > 0) {
+                        if (!recorded && video.title.isNotBlank()) {
+                            History.addWatched(video.copy(durationSec = duration))
+                            recorded = true
+                        }
+                        History.savePosition(url, position * 1000, duration * 1000)
+                    }
+                }
+                web.postDelayed(this, 5000)
+            }
+        }
+        web.postDelayed(saveProgress, 5000)
             web.apply {
                 setBackgroundColor(android.graphics.Color.BLACK)
                 keepScreenOn = true
@@ -124,6 +147,7 @@ internal fun EmbeddedPlayer(url: String, startMs: Long = 0, onStep: ((Int) -> Un
                 post { requestFocus() }
             }
         onDispose {
+            web.removeCallbacks(saveProgress)
             lifecycle.removeObserver(observer)
             dialog.dismiss()
             web.stopLoading()

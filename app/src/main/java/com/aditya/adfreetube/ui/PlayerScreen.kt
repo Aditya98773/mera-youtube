@@ -150,7 +150,7 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
     var info by remember { mutableStateOf<StreamInfo?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var blocked by remember { mutableStateOf(false) }
-    var botCheck by remember { mutableStateOf(false) }
+    var botCheck by remember(url) { mutableStateOf(YouTube.botCheckActive) }
     var quality by remember { mutableStateOf("") }
     var height by remember { mutableIntStateOf(History.preferredQuality) }
     var speed by remember { mutableFloatStateOf(1f) }
@@ -211,6 +211,7 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
     }
 
     LaunchedEffect(url) {
+        if (botCheck) return@LaunchedEffect
         runCatching { YouTube.stream(url) }
             .onSuccess { si ->
                 info = si
@@ -402,7 +403,8 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
             (queue + nearby + History.watchLater.items + History.watched())
                 .filterNot { it.isShort || it.url == url }.distinctBy { it.url }
         }
-        EmbeddedPlayer(url, if (startMs > 0) startMs else History.resumePosition(url),
+        val resume = remember(url, startMs) { if (startMs > 0) startMs else History.resumePosition(url) }
+        EmbeddedPlayer(url, resume,
             video = video, choices = choices, onPick = ::playNext, onExit = onExit)
         return
     }
