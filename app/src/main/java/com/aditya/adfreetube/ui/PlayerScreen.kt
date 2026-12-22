@@ -440,7 +440,7 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
         val si = info
 
         // Thumbnail + spinner while the video is being fetched — feels instant instead of a black screen.
-        AnimatedVisibility(!firstFrame && !audioOnly && error == null && !blocked, enter = fadeIn(), exit = fadeOut(tween(400))) {
+        AnimatedVisibility(!firstFrame && !audioOnly && error == null && !blocked && !botCheck, enter = fadeIn(), exit = fadeOut(tween(400))) {
             Box(Modifier.fillMaxSize()) {
                 AsyncImage(video.thumbnail, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 Box(Modifier.fillMaxSize().background(Color(0x99000000)))
@@ -467,7 +467,7 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
         }
 
         AnimatedVisibility(
-            visible = (controls || !firstFrame) && (si != null || error == null) && !blocked,
+            visible = (controls || !firstFrame) && (si != null || error == null) && !blocked && !botCheck,
             enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 6 },
             exit = fadeOut(tween(220)) + slideOutVertically(tween(220)) { it / 6 },
             modifier = Modifier.align(Alignment.BottomStart),
