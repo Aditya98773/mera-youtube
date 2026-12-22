@@ -59,7 +59,12 @@ fun openInYouTubeApp(context: android.content.Context, url: String) {
 
 /** Full-screen explanation shown in the player for a blocked video, with an "Open in YouTube app" button. */
 @Composable
-fun BlockedVideoPanel(url: String, title: String, thumbnail: String?, onBack: () -> Unit) {
+fun BlockedVideoPanel(
+    url: String, title: String, thumbnail: String?, onBack: () -> Unit,
+    headline: String = "YouTube doesn't let ad-free apps play this video",
+    detail: String = "This happens with videos marked \"Made for Kids\", such as cartoons. " +
+        "You can watch it in the official YouTube app instead (it shows ads).",
+) {
     val context = LocalContext.current
     val openFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { openFocus.requestFocus() } }
@@ -78,14 +83,10 @@ fun BlockedVideoPanel(url: String, title: String, thumbnail: String?, onBack: ()
                 )
                 Spacer(Modifier.height(14.dp))
             }
-            Text(
-                "YouTube doesn't let ad-free apps play this video",
-                color = Color.White, fontSize = 16.sp, textAlign = TextAlign.Center,
-            )
+            Text(headline, color = Color.White, fontSize = 16.sp, textAlign = TextAlign.Center)
             Spacer(Modifier.height(6.dp))
             Text(
-                "This happens with videos marked \"Made for Kids\", such as cartoons. " +
-                    "You can watch it in the official YouTube app instead (it shows ads).",
+                detail,
                 color = SubText, fontSize = 13.sp, lineHeight = 19.sp, textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(24.dp))

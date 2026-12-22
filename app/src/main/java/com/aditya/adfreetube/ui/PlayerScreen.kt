@@ -150,6 +150,7 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
     var info by remember { mutableStateOf<StreamInfo?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var blocked by remember { mutableStateOf(false) }
+    var botCheck by remember { mutableStateOf(false) }
     var quality by remember { mutableStateOf("") }
     var height by remember { mutableIntStateOf(History.preferredQuality) }
     var speed by remember { mutableFloatStateOf(1f) }
@@ -228,6 +229,10 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
                 if (History.sponsorBlock) segments = SponsorBlock.segments(si.id)
             }
             .onFailure {
+                if (YouTube.isBotCheck(it)) {
+                    botCheck = true
+                    return@onFailure
+                }
                 if (isBlockedByYouTube(it)) {
                     blocked = true
                     return@onFailure
@@ -678,6 +683,12 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
         error?.let { CenterMessage("⚠ $it\n\nPress Back to return") }
 
         if (blocked) BlockedVideoPanel(url, video.title, video.thumbnail, onBack = onExit)
+        if (botCheck) BlockedVideoPanel(
+            url, video.title, video.thumbnail, onBack = onExit,
+            headline = "YouTube is asking this TV to prove it's not a robot",
+            detail = "This happens to ad-free apps now and then and usually clears by itself within a few hours. " +
+                "Restarting your Wi-Fi router often fixes it straight away. Until then you can watch this video in the YouTube app (it shows ads).",
+        )
     }
 }
 

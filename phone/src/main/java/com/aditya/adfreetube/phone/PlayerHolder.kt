@@ -185,7 +185,8 @@ object PlayerHolder {
                     if (History.sponsorBlock) segments = SponsorBlock.segments(si.id)
                 }
                 .onFailure {
-                    if (it is ContentNotAvailableException && it !is PrivateContentException) blocked = true
+                    if (YouTube.isBotCheck(it)) error = "YouTube is asking this phone to prove it's not a robot. It usually clears within a few hours; restarting your Wi-Fi often fixes it."
+                    else if (it is ContentNotAvailableException && it !is PrivateContentException) blocked = true
                     else error = if (it is ReCaptchaException) "YouTube is temporarily blocking this network. Try again later." else it.message ?: it.toString()
                 }
         }

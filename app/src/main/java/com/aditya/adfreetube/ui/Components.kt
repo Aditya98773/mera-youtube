@@ -179,7 +179,7 @@ private fun rememberPrefetcher(video: Video): (Boolean) -> Unit {
         { focused ->
             job[0]?.cancel()
             if (focused) onFocusVideo(video)
-            if (focused && !video.isLive) job[0] = scope.launch { delay(1000); YouTube.prefetch(video.url) }
+            if (focused && !video.isLive) job[0] = scope.launch { delay(2500); YouTube.prefetch(video.url) }
         }
     }
 }

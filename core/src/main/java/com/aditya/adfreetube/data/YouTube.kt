@@ -96,8 +96,27 @@ object YouTube {
         d
     }
 
+    /**
+     * When YouTube shows its "confirm you're not a bot" check, background loading pauses for a while,
+     * so the app doesn't keep making requests that prolong the block.
+     */
+    @Volatile var botCheckUntil = 0L
+        private set
+    val botCheckActive get() = System.currentTimeMillis() < botCheckUntil
+
+    fun isBotCheck(e: Throwable?): Boolean =
+        e is org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException ||
+            e?.message.orEmpty().contains("not a bot")
+
+    @Volatile private var lastPrefetch = 0L
+
     /** Start loading a video in the background (called when a card is focused) so playback starts instantly. */
     fun prefetch(url: String) {
+        if (botCheckActive) return
+        // Gentle on YouTube: at most one background load every few seconds.
+        val now = System.currentTimeMillis()
+        if (now - lastPrefetch < 4_000) return
+        lastPrefetch = now
         streamDeferred(url, prefetch = true)
     }
 
@@ -107,6 +126,7 @@ object YouTube {
             streamDeferred(url, prefetch = false).await()
         } catch (e: Exception) {
             synchronized(streamCache) { streamCache.remove(url) }
+            if (isBotCheck(e)) botCheckUntil = System.currentTimeMillis() + 30 * 60_000
             throw e
         }
     }

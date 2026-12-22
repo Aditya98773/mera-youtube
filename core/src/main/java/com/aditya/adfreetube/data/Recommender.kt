@@ -18,11 +18,12 @@ object Recommender {
 
     suspend fun recommended(): List<Video> = withContext(Work) {
         val gen = History.generation
-        cache?.let { (g, at, list) -> if (g == gen && System.currentTimeMillis() - at < 20 * 60_000) return@withContext list }
+        // Kept for 3 hours: fewer requests means YouTube is less likely to show its bot check.
+        cache?.let { (g, at, list) -> if (g == gen && System.currentTimeMillis() - at < 3 * 60 * 60_000) return@withContext list }
 
         val history = History.watched().filterNot { it.isShort }
         val watchedUrls = History.watched().map { it.url }.toHashSet()
-        val seeds = (history.distinctBy { it.channel }.take(5) + History.liked.items.filterNot { it.isShort }.take(2))
+        val seeds = (history.distinctBy { it.channel }.take(3) + History.liked.items.filterNot { it.isShort }.take(1))
             .distinctBy { it.url }
 
         val subscribed = History.subscriptions.map { it.url }.toHashSet()
