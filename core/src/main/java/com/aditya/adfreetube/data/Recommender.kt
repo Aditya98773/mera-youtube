@@ -23,7 +23,8 @@ object Recommender {
 
         val history = History.watched().filterNot { it.isShort }
         val watchedUrls = History.watched().map { it.url }.toHashSet()
-        val seeds = (history.distinctBy { it.channel }.take(3) + History.liked.items.filterNot { it.isShort }.take(1))
+        // While YouTube's bot check is up, video pages fail, so skip them and rely on subscriptions and searches.
+        val seeds = if (YouTube.botCheckActive) emptyList() else (history.distinctBy { it.channel }.take(3) + History.liked.items.filterNot { it.isShort }.take(1))
             .distinctBy { it.url }
 
         val subscribed = History.subscriptions.map { it.url }.toHashSet()
@@ -68,11 +69,16 @@ object Recommender {
 
         var ranked = byUrl.values.sortedByDescending { scores[it.url] ?: 0.0 }
         if (ranked.size < 12) {
-            ranked = ranked + runCatching { YouTube.explore("Trending").items }.getOrDefault(emptyList())
-                .filter { it.url !in watchedUrls && it.url !in byUrl }
+            // Searches for the channels you watch most, then trending.
+            val topChannels = channelWatches.entries.sortedByDescending { it.value }.take(2).mapNotNull { e -> history.firstOrNull { (it.channelUrl ?: it.channel) == e.key }?.channel }
+            val extra = (topChannels.map { q -> runCatching { YouTube.search(q).items }.getOrDefault(emptyList()) } +
+                listOf(runCatching { YouTube.explore("Trending").items }.getOrDefault(emptyList()))).flatten()
+            ranked = ranked + extra.filter { it.url !in watchedUrls && it.url !in byUrl && !it.isShort }.distinctBy { it.url }
         }
         val result = spreadChannels(ranked)
-        cache = Triple(gen, System.currentTimeMillis(), result)
+        // Only keep good results for long; a thin list (e.g. during a YouTube block) is retried after 10 minutes.
+        if (result.size >= 12) cache = Triple(gen, System.currentTimeMillis(), result)
+        else if (result.isNotEmpty()) cache = Triple(gen, System.currentTimeMillis() - 3 * 60 * 60_000 + 10 * 60_000, result)
         result
     }
 

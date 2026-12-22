@@ -18,9 +18,6 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
-    }
     buildFeatures {
         compose = true
     }
@@ -35,7 +32,7 @@ android {
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
 
-    api("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1")
+    api("com.github.TeamNewPipe:NewPipeExtractor:v0.27.2")
     api("com.squareup.okhttp3:okhttp:4.12.0")
 
     val media3 = "1.4.1"
@@ -49,4 +46,10 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
 }

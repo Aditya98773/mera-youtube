@@ -43,6 +43,7 @@ data class ChannelPage(
     val banner: String?,
     val description: String?,
     val tabs: List<ChannelTab>,
+    val verified: Boolean = false,
 )
 
 data class PlaylistPage(val playlist: Playlist, val videos: Paged<Video>)
@@ -142,14 +143,14 @@ object YouTube {
         val sources = mutableListOf<suspend () -> VideoRow?>()
 
         val unfinished = history.filter { !it.isShort && (History.progress[it.url] ?: 0f) in 0.01f..0.95f }
-        if (unfinished.isNotEmpty()) sources += { VideoRow(CONTINUE_WATCHING, unfinished) }
         sources += { VideoRow(RECOMMENDED, Recommender.recommended().take(40)) }
+        sources += { VideoRow("Shorts", shortsFeed().take(20), shorts = true) }
+        if (unfinished.isNotEmpty()) sources += { VideoRow(CONTINUE_WATCHING, unfinished) }
         if (History.subscriptions.isNotEmpty()) {
             sources += { VideoRow("Latest from your subscriptions", subscriptionFeed(limitChannels = 25).take(30)) }
         }
-        sources += { VideoRow("Shorts", shortsFeed().take(20), shorts = true) }
         val longHistory = history.filterNot { it.isShort }.distinctBy { it.channel }
-        longHistory.take(2).forEach { v ->
+        if (!botCheckActive) longHistory.take(2).forEach { v ->
             sources += { VideoRow("Because you watched ${v.title}", stream(v.url).relatedItems.toVideos()) }
         }
         sources += { VideoRow("Trending music", explore("Music").items) }
@@ -298,7 +299,8 @@ object YouTube {
             val f = t.contentFilters.firstOrNull() ?: return@mapNotNull null
             names[f]?.let { ChannelTab(it, t) }
         }.sortedBy { names.values.indexOf(it.name) }
-        ChannelPage(ch, info.banners.best(400), info.description, tabs).also { channelCache[url] = it }
+        ChannelPage(ch, info.banners.maxByOrNull { it.width }?.url ?: info.banners.best(400), info.description, tabs, runCatching { info.isVerified }.getOrDefault(false))
+            .also { channelCache[url] = it }
     }
 
     /** Items of a channel tab: [Video]s for videos/shorts/live, [Playlist]s for playlists. */
@@ -412,7 +414,7 @@ object YouTube {
         for (i in 0 until max) perChannel.forEach { list -> list.getOrNull(i)?.let { mixed += it } }
         mixed.distinctBy { it.url }.chunked(6).flatMap { it.shuffled() }
             .map { it.copy(isShort = true) }
-            .also { shortsCache = System.currentTimeMillis() to it }
+            .also { if (it.isNotEmpty()) shortsCache = System.currentTimeMillis() to it }
     }
 
     private fun prettyKioskName(id: String) =

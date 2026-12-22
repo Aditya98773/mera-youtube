@@ -45,6 +45,14 @@ object StreamPicker {
             if (subs.isNotEmpty()) setSubtitleConfigurations(subs)
         }.build()
 
+    /** Quality menu entries: height + best frame rate at that height (e.g. 1080 to 60 = "1080p60"). */
+    fun qualityOptions(info: StreamInfo): List<Pair<Int, Int>> =
+        info.videoOnlyStreams
+            .filter { it.isUsable() && it.quality() > 0 && codecRank(it) >= 0 && !(portraitCap && it.height > it.width && it.height > 1088) }
+            .groupBy { it.quality() }
+            .map { (h, list) -> h to (list.maxOfOrNull { it.fps } ?: 30) }
+            .sortedByDescending { it.first }
+
     fun qualities(info: StreamInfo): List<Int> =
         info.videoOnlyStreams
             .filter { it.isUsable() && it.quality() > 0 && codecRank(it) >= 0 && !(portraitCap && it.height > it.width && it.height > 1088) }

@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -317,23 +318,7 @@ private fun App(stack: MutableList<Screen>, onRecover: (() -> Unit) -> Unit) {
                     BackHandler(enabled = stack.size == 1 && (!railFocused || tab != Tab.Home)) {
                         if (!railFocused) runCatching { railRequester.requestFocus() } else tab = Tab.Home
                     }
-                    Box(Modifier.fillMaxSize()) {
-                        AnimatedContent(
-                            modifier = Modifier.fillMaxSize().focusRequester(contentRequester).focusRestorer().focusGroup(),
-                            targetState = tab,
-                            transitionSpec = { fadeIn(tween(140)) togetherWith fadeOut(tween(80)) },
-                            label = "tabs",
-                        ) { t ->
-                            when (t) {
-                                Tab.Home -> HomeScreen(home)
-                                Tab.Explore -> ExploreScreen()
-                                Tab.Shorts -> ShortsTab()
-                                Tab.Search -> SearchScreen(search)
-                                Tab.Subscriptions -> SubscriptionsScreen()
-                                Tab.Library -> LibraryScreen()
-                                Tab.Settings -> SettingsScreen()
-                            }
-                        }
+                    Row(Modifier.fillMaxSize().background(com.aditya.adfreetube.ui.Bg)) {
                         NavRail(
                             selected = tab,
                             onSelect = {
@@ -349,6 +334,33 @@ private fun App(stack: MutableList<Screen>, onRecover: (() -> Unit) -> Unit) {
                                 if (railFocused) focusManager.moveFocus(FocusDirection.Right)
                             },
                         )
+                    Box(Modifier.weight(1f).fillMaxHeight()) {
+                        AnimatedContent(
+                            modifier = Modifier.fillMaxSize().focusRequester(contentRequester).focusRestorer().focusGroup(),
+                            targetState = tab,
+                            transitionSpec = { fadeIn(tween(140)) togetherWith fadeOut(tween(80)) },
+                            label = "tabs",
+                        ) { t ->
+                            when (t) {
+                                Tab.Home -> HomeScreen(home)
+                                Tab.Explore -> ExploreScreen()
+                                Tab.Shorts -> ShortsTab()
+                                Tab.Search -> SearchScreen(search)
+                                Tab.Subscriptions -> SubscriptionsScreen()
+                                Tab.Library -> LibraryScreen(onOpenTab = { tab = it })
+                                Tab.History -> com.aditya.adfreetube.ui.HistoryScreen()
+                                Tab.WatchLater -> com.aditya.adfreetube.ui.WatchLaterScreen()
+                                Tab.Playlists -> com.aditya.adfreetube.ui.PlaylistsScreen()
+                                Tab.Liked -> com.aditya.adfreetube.ui.LikedScreen()
+                                Tab.Settings -> SettingsScreen()
+                            }
+                        }
+                        // Logo in the top-right corner, like YouTube TV.
+                        if (tab != Tab.Search) com.aditya.adfreetube.ui.BrandLogo(
+                            Modifier.align(Alignment.TopEnd).padding(top = 22.dp, end = 28.dp),
+                            label = if (tab == Tab.Shorts) "Shorts" else null,
+                        )
+                    }
                     }
                 }
                 is Screen.Channel -> key(screen.url) { ChannelScreen(screen.url) }

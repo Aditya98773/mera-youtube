@@ -87,9 +87,9 @@ val Bg = BrandBackground
 val SubText = Color(0xFFAAAAAA)
 val Chip = Color(0xFF272727)
 
-/** Left padding for content so it clears the collapsed navigation rail. */
-val RailWidth = 72.dp
-val ContentStart = RailWidth + 16.dp
+/** The side menu is always open (YouTube TV style); content sits to its right. */
+val RailWidth = 196.dp
+val ContentStart = 24.dp
 
 val TvColors: ColorScheme = darkColorScheme(
     primary = Color.White,
@@ -189,6 +189,9 @@ val LocalFocusedVideo = androidx.compose.runtime.staticCompositionLocalOf<(Video
 
 /** YouTube TV size cards: about 3.5 per row on Home. */
 val CardWidth = 232.dp
+
+/** Card size for 3-across grids next to the open side menu. */
+val GridCard = 222.dp
 
 @Composable
 fun VideoCard(
@@ -456,9 +459,16 @@ fun Shelf(
     shorts: Boolean = false,
     focusUrl: String? = null,
     onFocusConsumed: () -> Unit = {},
+    cardWidth: Dp = CardWidth,
 ) {
     Column {
-        ShelfTitle(if (shorts) "▶ $title" else title)
+        if (shorts) {
+            Row(Modifier.padding(start = ContentStart, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                androidx.tv.material3.Icon(YtIcons.Shorts, null, tint = BrandRed, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+            }
+        } else ShelfTitle(title)
         HorizontalPivot {
             LazyRow(
                 
@@ -469,7 +479,7 @@ fun Shelf(
                     if (shorts) {
                         ShortCard(v, onClick = { onOpen(v) }, requestFocus = v.url == focusUrl, onFocusConsumed = onFocusConsumed)
                     } else {
-                        VideoCard(v, onClick = { onOpen(v) }, requestFocus = v.url == focusUrl, onFocusConsumed = onFocusConsumed)
+                        VideoCard(v, onClick = { onOpen(v) }, width = cardWidth, requestFocus = v.url == focusUrl, onFocusConsumed = onFocusConsumed)
                     }
                 }
             }
@@ -508,7 +518,7 @@ fun LazyListScope.videoGrid(
     loadingMore: Boolean = false,
     keyPrefix: String = "grid",
     columns: Int = if (shorts) 5 else 3,
-    cardWidth: Dp = if (shorts) 150.dp else 264.dp,
+    cardWidth: Dp = if (shorts) 128.dp else GridCard,
     start: Dp = ContentStart,
     insertAfterRow: Map<Int, @Composable () -> Unit> = emptyMap(),
 ) {
@@ -539,10 +549,10 @@ fun LazyListScope.videoGrid(
 }
 
 fun LazyListScope.playlistGrid(playlists: List<Playlist>, onOpen: (Playlist) -> Unit, keyPrefix: String = "pl") {
-    playlists.chunked(4).forEachIndexed { i, chunk ->
+    playlists.chunked(3).forEachIndexed { i, chunk ->
         item("$keyPrefix$i") {
             Row(Modifier.padding(start = ContentStart, end = 32.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                chunk.forEach { p -> PlaylistCard(p, onClick = { onOpen(p) }) }
+                chunk.forEach { p -> PlaylistCard(p, onClick = { onOpen(p) }, width = GridCard) }
             }
         }
     }

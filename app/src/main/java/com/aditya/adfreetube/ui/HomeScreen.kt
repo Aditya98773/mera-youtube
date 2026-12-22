@@ -94,19 +94,28 @@ class HomeModel(val scope: CoroutineScope) {
     val list = LazyListState(prefetchStrategy = androidx.compose.foundation.lazy.LazyListPrefetchStrategy(nestedPrefetchItemCount = 4))
     private var job: Job? = null
 
+    /** Set once the viewer moves away from the first video, so late-arriving rows don't move focus. */
+    var userMoved = false
+    var firstUrl: String? = null
+
     fun refresh() {
         rows = Load.Loading
         featured = null
+        userMoved = false
+        firstUrl = null
         job?.cancel()
         job = scope.launch {
             var first = true
             runCatching {
                 YouTube.homeRows().collect { list ->
                     rows = Load.Ready(list)
-                    if (first) {
-                        val v = list.first().videos.first()
+                    val v = list.first().videos.first()
+                    // A row that belongs higher up (e.g. Recommended) arrived later: show it and focus its first video.
+                    if (first || (!userMoved && v.url != firstUrl)) {
+                        firstUrl = v.url
                         pendingFocus = v.url
                         featured = v
+                        if (!first) runCatching { this@HomeModel.list.scrollToItem(0) }
                     }
                     first = false
                 }
@@ -126,18 +135,18 @@ fun HomeScreen(model: HomeModel) {
     var focused by remember { mutableStateOf<Video?>(null) }
     LaunchedEffect(focused) {
         val v = focused ?: return@LaunchedEffect
+        if (v.url != model.firstUrl) model.userMoved = true
         delay(220)
         model.featured = v
     }
 
     Column(Modifier.fillMaxSize()) {
         UpdateStrip()
-        FeaturedBanner(model.featured)
         CompositionLocalProvider(LocalFocusedVideo provides { v: Video -> focused = v }) {
             LazyColumn(
                 state = model.list,
                 modifier = Modifier.fillMaxWidth().weight(1f),
-                contentPadding = PaddingValues(top = 6.dp, bottom = 300.dp),
+                contentPadding = PaddingValues(top = 24.dp, bottom = 300.dp),
                 verticalArrangement = Arrangement.spacedBy(22.dp),
             ) {
                 when (val r = model.rows) {
@@ -147,8 +156,10 @@ fun HomeScreen(model: HomeModel) {
                         val targetRow = r.value.indexOfFirst { row -> row.videos.any { it.url == model.pendingFocus } }
                         r.value.forEachIndexed { i, row ->
                             item("row:${row.title}") {
+                                // The first row is bigger, like "Recommended for you" in YouTube TV.
                                 Shelf(
                                     row.title, row.videos,
+                                    cardWidth = if (i == 0) 250.dp else CardWidth,
                                     onOpen = { model.pendingFocus = it.url; nav.open(it, row.videos) },
                                     shorts = row.shorts,
                                     focusUrl = if (i == targetRow) model.pendingFocus else null,
