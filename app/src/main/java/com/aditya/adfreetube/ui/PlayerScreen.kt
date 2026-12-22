@@ -395,7 +395,15 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
 
     if (botCheck) {
         BackHandler(onBack = onExit)
-        EmbeddedPlayer(url, startMs, onExit = onExit)
+        val choices = remember(url, queue) {
+            val row = nav.browsingRow
+            val index = row.indexOfFirst { it.url == url }
+            val nearby = if (index < 0) emptyList() else row.drop(index + 1) + row.take(index)
+            (queue + nearby + History.watchLater.items + History.watched())
+                .filterNot { it.isShort || it.url == url }.distinctBy { it.url }
+        }
+        EmbeddedPlayer(url, if (startMs > 0) startMs else History.resumePosition(url),
+            video = video, choices = choices, onPick = ::playNext, onExit = onExit)
         return
     }
 

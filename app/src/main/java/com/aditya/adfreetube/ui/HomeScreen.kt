@@ -67,12 +67,17 @@ class Nav(
     val playlist: (url: String) -> Unit,
     val myPlaylist: (id: String) -> Unit = {},
 ) {
+    // Browsing neighbours are suggestions, not an autoplay queue.
+    var browsingRow: List<Video> = emptyList()
+        private set
+
     /** Opens a video from a list: Shorts open the vertical Shorts player, everything else the normal player. */
     fun open(video: Video, context: List<Video> = emptyList()) {
         if (video.isShort) {
             val list = context.filter { it.isShort }.ifEmpty { listOf(video) }
             shorts(list, list.indexOfFirst { it.url == video.url }.coerceAtLeast(0))
         } else {
+            browsingRow = context.filterNot { it.isShort }
             play(video, emptyList())
         }
     }
