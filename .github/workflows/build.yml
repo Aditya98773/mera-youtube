@@ -53,7 +53,16 @@ jobs:
           echo "version=$(grep -o 'NewPipeExtractor:v[0-9.]*' core/build.gradle.kts | cut -d: -f2)" >> "$GITHUB_OUTPUT"
 
       - name: Build
-        run: ./gradlew :app:assembleRelease :phone:assembleRelease --no-daemon --console=plain
+        # Retries ride out temporary download outages; the in-process Kotlin compiler avoids
+        # compiler-daemon crashes seen on GitHub's Ubuntu 26.04 machines.
+        run: |
+          for attempt in 1 2 3; do
+            ./gradlew :app:assembleRelease :phone:assembleRelease --no-daemon --console=plain \
+              -Pkotlin.compiler.execution.strategy=in-process -Dorg.gradle.jvmargs=-Xmx5g && exit 0
+            echo "::warning::Build attempt $attempt failed, retrying in 60s"
+            sleep 60
+          done
+          exit 1
 
       - name: Check the signing key matches the installed app
         run: |
