@@ -393,6 +393,12 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
         if (ended) { player.seekTo(0); player.play() } else if (player.isPlaying) player.pause() else player.play()
     }
 
+    if (botCheck) {
+        BackHandler(onBack = onExit)
+        EmbeddedPlayer(url, startMs, onExit = onExit)
+        return
+    }
+
     Box(
         Modifier
             .fillMaxSize()
@@ -683,12 +689,6 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
         error?.let { CenterMessage("⚠ $it\n\nPress Back to return") }
 
         if (blocked) BlockedVideoPanel(url, video.title, video.thumbnail, onBack = onExit)
-        if (botCheck) BlockedVideoPanel(
-            url, video.title, video.thumbnail, onBack = onExit,
-            headline = "YouTube needs to verify you're not a robot",
-            detail = "Mera Youtube can't complete this check. Open the video in the official YouTube app " +
-                "and sign in if asked. That app may show ads.",
-        )
     }
 }
 

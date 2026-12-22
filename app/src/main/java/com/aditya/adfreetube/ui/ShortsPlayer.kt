@@ -99,6 +99,7 @@ fun ShortsPlayer(list: List<Video>, startIndex: Int, onExit: () -> Unit) {
     var info by remember { mutableStateOf<StreamInfo?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var blocked by remember { mutableStateOf(false) }
+    var embedded by remember(index) { mutableStateOf(false) }
     var firstFrame by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf(true) }
     var progress by remember { mutableFloatStateOf(0f) }
@@ -135,7 +136,9 @@ fun ShortsPlayer(list: List<Video>, startIndex: Int, onExit: () -> Unit) {
                 )
             }
             .onFailure {
-                if (isBlockedByYouTube(it)) {
+                if (YouTube.isBotCheck(it)) {
+                    embedded = true
+                } else if (isBlockedByYouTube(it)) {
                     blocked = true
                     error = "YouTube doesn't let ad-free apps play this Short (Made for Kids). Press → then \"Open in YouTube app\"."
                 } else {
@@ -202,6 +205,12 @@ fun ShortsPlayer(list: List<Video>, startIndex: Int, onExit: () -> Unit) {
             direction = delta
             index = next
         }
+    }
+
+    if (embedded && current != null) {
+        BackHandler(onBack = onExit)
+        EmbeddedPlayer(current.url, onStep = ::go, onExit = onExit)
+        return
     }
 
     Row(
