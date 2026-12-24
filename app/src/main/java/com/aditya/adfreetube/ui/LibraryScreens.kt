@@ -58,31 +58,35 @@ import com.aditya.adfreetube.data.formatCount
 // ------------------------------------------------------------------ Shorts tab
 
 @Composable
-fun ShortsTab() {
+fun ShortsTab(feed: ShortsFeed, scope: kotlinx.coroutines.CoroutineScope) {
     val nav = LocalNav.current
-    var feed by remember { mutableStateOf<Load<List<Video>>>(Load.Loading) }
-    var focusUrl by remember { mutableStateOf(FocusMemory.take("shorts")) }
-    LaunchedEffect(Unit) {
-        feed = runCatching { YouTube.shortsFeed() }.fold({ Load.Ready(it) }, { Load.Failed(it.message ?: it.toString()) })
+    var focusUrl by remember(feed) { mutableStateOf(FocusMemory.take("shorts")) }
+    val focusIndex = remember(feed) { feed.items.indexOfFirst { it.url == focusUrl } }
+    val state = androidx.compose.foundation.lazy.rememberLazyListState(if (focusIndex >= 5) 1 + focusIndex / 5 else 0)
+    LaunchedEffect(feed) {
+        if (feed.items.isEmpty()) feed.loadMore(scope)
     }
     LazyColumn(
         Modifier.fillMaxSize(),
+        state = state,
         contentPadding = PaddingValues(top = 24.dp, bottom = 300.dp),
         verticalArrangement = Arrangement.spacedBy(22.dp),
     ) {
         item("title") { SectionTitle("Shorts") }
-        when (val f = feed) {
-            Load.Loading -> item { LoadingBox() }
-            is Load.Failed -> item { LoadingBox("Couldn't load Shorts: ${f.message}") }
-            is Load.Ready -> videoGrid(
-                f.value,
+        if (feed.items.isEmpty()) {
+            item { LoadingBox(if (feed.unavailable) "Couldn't load Shorts. Reopen Shorts to retry." else null) }
+        } else {
+            videoGrid(
+                feed.items,
                 onOpen = { v ->
                     FocusMemory.put("shorts", v.url)
-                    nav.shorts(f.value, f.value.indexOf(v))
+                    nav.shorts(feed.items, feed.items.indexOf(v))
                 },
-                focusUrl = focusUrl ?: f.value.firstOrNull()?.url,
+                focusUrl = focusUrl ?: feed.items.firstOrNull()?.url,
                 onFocusConsumed = { focusUrl = "" },
                 shorts = true,
+                onNearEnd = { feed.loadMore(scope) },
+                loadingMore = feed.loading,
             )
         }
     }

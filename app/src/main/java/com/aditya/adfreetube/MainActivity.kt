@@ -84,6 +84,7 @@ import com.aditya.adfreetube.ui.SearchScreen
 import com.aditya.adfreetube.ui.SearchState
 import com.aditya.adfreetube.ui.SettingsScreen
 import com.aditya.adfreetube.ui.ShortsPlayer
+import com.aditya.adfreetube.ui.ShortsFeed
 import com.aditya.adfreetube.ui.ShortsTab
 import com.aditya.adfreetube.ui.SubText
 import com.aditya.adfreetube.ui.SubscriptionsScreen
@@ -238,6 +239,7 @@ class MainActivity : ComponentActivity() {
 private fun App(stack: MutableList<Screen>, opening: Int, onRecover: (() -> Unit) -> Unit) {
     val scope = rememberCoroutineScope()
     val home = remember { HomeModel(scope) }
+    val shorts = remember(History.generation) { ShortsFeed() }
     val search = remember { SearchState(scope) }
     var tab by remember { mutableStateOf(Tab.Home) }
     var railFocused by remember { mutableStateOf(false) }
@@ -348,7 +350,7 @@ private fun App(stack: MutableList<Screen>, opening: Int, onRecover: (() -> Unit
                             when (t) {
                                 Tab.Home -> HomeScreen(home)
                                 Tab.Explore -> ExploreScreen()
-                                Tab.Shorts -> ShortsTab()
+                                Tab.Shorts -> ShortsTab(shorts, scope)
                                 Tab.Search -> SearchScreen(search)
                                 Tab.Subscriptions -> SubscriptionsScreen()
                                 Tab.Library -> LibraryScreen(onOpenTab = { tab = it })
@@ -372,7 +374,10 @@ private fun App(stack: MutableList<Screen>, opening: Int, onRecover: (() -> Unit
                 is Screen.Player -> key(screen.video.url) {
                     PlayerScreen(screen.video, screen.queue, startMs = screen.startMs, onExit = { if (stack.size > 1) stack.removeAt(stack.lastIndex) })
                 }
-                is Screen.Shorts -> ShortsPlayer(screen.list, screen.index, onExit = { if (stack.size > 1) stack.removeAt(stack.lastIndex) })
+                is Screen.Shorts -> {
+                    val feed = remember(screen) { if (screen.list === shorts.items) shorts else ShortsFeed(screen.list) }
+                    ShortsPlayer(feed, screen.index, onExit = { if (stack.size > 1) stack.removeAt(stack.lastIndex) })
+                }
                 Screen.Profiles -> ProfilePicker(onPicked = {
                     stack.removeAll { it == Screen.Profiles }
                     tab = Tab.Home

@@ -529,7 +529,7 @@ fun LazyListScope.videoGrid(
     val rows = videos.chunked(columns)
     rows.forEachIndexed { i, chunk ->
         item("$keyPrefix$i") {
-            if (onNearEnd != null && i >= rows.size - 2) LaunchedEffect(rows.size) { onNearEnd() }
+            if (onNearEnd != null && i >= rows.size - 2) LaunchedEffect(videos.size) { onNearEnd() }
             Row(
                 Modifier.padding(start = start, end = 32.dp),
                 horizontalArrangement = Arrangement.spacedBy(if (shorts) 14.dp else 16.dp),

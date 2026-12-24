@@ -393,13 +393,21 @@ object YouTube {
      * Shorts mixed from the Shorts tabs of your subscriptions, channels you watched, and a few popular channels.
      * (YouTube search doesn't return Shorts, but channel Shorts tabs do.)
      */
-    suspend fun shortsFeed(refresh: Boolean = false): List<Video> = withContext(Work) {
-        if (!refresh) shortsCache?.let { (at, list) -> if (System.currentTimeMillis() - at < 15 * 60_000) return@withContext list }
-        val channels = (
+    private fun shortsChannels() = (
             History.subscriptions.map { it.url } +
                 History.watched().mapNotNull { it.channelUrl } +
                 SHORTS_SEEDS
-            ).filter { it.isNotBlank() }.distinct().take(6)
+            ).filter { it.isNotBlank() }.distinct()
+
+    fun shortsPager(initial: List<Video>) = ShortsPager(initial, shortsChannels()) { url ->
+        val page = channel(url)
+        val tab = page.tabs.firstOrNull { it.name == "Shorts" } ?: return@ShortsPager null
+        channelTab(page, tab)
+    }
+
+    suspend fun shortsFeed(refresh: Boolean = false): List<Video> = withContext(Work) {
+        if (!refresh) shortsCache?.let { (at, list) -> if (System.currentTimeMillis() - at < 15 * 60_000) return@withContext list }
+        val channels = shortsChannels().take(6)
         val gate = Semaphore(3)
         val perChannel = coroutineScope {
             channels.map { url ->

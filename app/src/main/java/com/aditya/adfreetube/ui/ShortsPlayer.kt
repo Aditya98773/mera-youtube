@@ -90,7 +90,8 @@ import org.schabi.newpipe.extractor.stream.StreamInfo
 /** Vertical Shorts player: ↑/↓ = previous/next, OK = pause, → = like/subscribe buttons. */
 @OptIn(UnstableApi::class)
 @Composable
-fun ShortsPlayer(list: List<Video>, startIndex: Int, onExit: () -> Unit) {
+fun ShortsPlayer(feed: ShortsFeed, startIndex: Int, onExit: () -> Unit) {
+    val list = feed.items
     val context = LocalContext.current
     val nav = LocalNav.current
     val player = rememberTvPlayer(context)
@@ -99,7 +100,7 @@ fun ShortsPlayer(list: List<Video>, startIndex: Int, onExit: () -> Unit) {
     var info by remember { mutableStateOf<StreamInfo?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var blocked by remember { mutableStateOf(false) }
-    var embedded by remember(index) { mutableStateOf(false) }
+    var embedded by remember(index) { mutableStateOf(YouTube.botCheckActive) }
     var firstFrame by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf(true) }
     var progress by remember { mutableFloatStateOf(0f) }
@@ -108,6 +109,23 @@ fun ShortsPlayer(list: List<Video>, startIndex: Int, onExit: () -> Unit) {
     var retriedFor by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val current = list.getOrNull(index)
+    var pendingDown by remember { mutableStateOf(false) }
+
+    // Load a batch before the last few Shorts. A Down press at the edge is honoured
+    // once the new items arrive, even when the embedded player owns the remote.
+    LaunchedEffect(index, list.size) {
+        if (pendingDown && index + 1 < list.size) {
+            pendingDown = false
+            direction = 1
+            index++
+        } else if (list.size - index <= 6) feed.loadMore(scope)
+    }
+    LaunchedEffect(feed.unavailable) {
+        if (feed.unavailable) {
+            pendingDown = false
+            android.widget.Toast.makeText(context, "No more Shorts available. Press Down to retry.", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
 
     LaunchedEffect(index) {
         val v = current ?: return@LaunchedEffect
@@ -116,6 +134,7 @@ fun ShortsPlayer(list: List<Video>, startIndex: Int, onExit: () -> Unit) {
         blocked = false
         firstFrame = false
         player.stop()
+        if (embedded) return@LaunchedEffect
         // Warm up the next ones so swiping feels instant.
         list.getOrNull(index + 1)?.let { YouTube.prefetch(it.url) }
         list.getOrNull(index + 2)?.let { YouTube.prefetch(it.url) }
@@ -179,10 +198,11 @@ fun ShortsPlayer(list: List<Video>, startIndex: Int, onExit: () -> Unit) {
                 scope.launch {
                     runCatching { YouTube.stream(v.url, forceFresh = !decoder) }
                         .onSuccess { si ->
+                            if (list.getOrNull(index)?.url != v.url) return@launch
                             runCatching { StreamPicker.pick(context, si, if (decoder) 480 else History.preferredQuality) }
                                 .onSuccess { player.setMediaSource(it.source, pos); player.prepare(); player.play() }
                         }
-                        .onFailure { error = it.message }
+                        .onFailure { if (list.getOrNull(index)?.url == v.url) error = it.message }
                 }
             }
         }
@@ -200,10 +220,14 @@ fun ShortsPlayer(list: List<Video>, startIndex: Int, onExit: () -> Unit) {
     }
 
     fun go(delta: Int) {
+        pendingDown = false
         val next = index + delta
         if (next in list.indices) {
             direction = delta
             index = next
+        } else if (delta > 0) {
+            pendingDown = true
+            feed.loadMore(scope)
         }
     }
 
@@ -226,8 +250,8 @@ fun ShortsPlayer(list: List<Video>, startIndex: Int, onExit: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Icon(Icons.Default.KeyboardArrowUp, null, tint = if (index > 0) Color.White else Color(0x33FFFFFF), modifier = Modifier.size(32.dp))
-            Text("${index + 1}/${list.size}", color = SubText, fontSize = 11.sp)
-            Icon(Icons.Default.KeyboardArrowDown, null, tint = if (index < list.size - 1) Color.White else Color(0x33FFFFFF), modifier = Modifier.size(32.dp))
+            Text(if (pendingDown) "Loading…" else "${index + 1}", color = SubText, fontSize = 11.sp)
+            Icon(Icons.Default.KeyboardArrowDown, null, tint = Color.White, modifier = Modifier.size(32.dp))
         }
 
         // The vertical video
