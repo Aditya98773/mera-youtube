@@ -49,6 +49,9 @@ import coil.compose.AsyncImage
 import com.aditya.adfreetube.data.ChannelPage
 import com.aditya.adfreetube.data.ChannelTab
 import com.aditya.adfreetube.data.History
+import com.aditya.adfreetube.data.FeedSettings
+import com.aditya.adfreetube.data.FeedOptions
+import com.aditya.adfreetube.data.feedCategories
 import com.aditya.adfreetube.data.Playlist
 import com.aditya.adfreetube.data.PlaylistPage
 import com.aditya.adfreetube.data.Video
@@ -97,14 +100,7 @@ fun ShortsTab(feed: ShortsFeed, scope: kotlinx.coroutines.CoroutineScope) {
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun SubscriptionsScreen() {
-    val nav = LocalNav.current
-    var feed by remember { mutableStateOf<Load<List<Video>>>(Load.Loading) }
-    var focusUrl by remember { mutableStateOf(FocusMemory.take("subs")) }
     val subs = History.subscriptions.toList()
-    LaunchedEffect(subs.size) {
-        feed = runCatching { YouTube.subscriptionFeed() }
-            .fold({ Load.Ready(it) }, { Load.Failed(it.message ?: it.toString()) })
-    }
     if (subs.isEmpty()) {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
             Text(
@@ -120,33 +116,7 @@ fun SubscriptionsScreen() {
         }
         return
     }
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 24.dp, bottom = 300.dp),
-        verticalArrangement = Arrangement.spacedBy(22.dp),
-    ) {
-        item("channels") {
-            HorizontalPivot {
-                LazyRow(
-                    
-                    contentPadding = PaddingValues(start = ContentStart, end = 32.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    items(subs, key = { it.url }) { ch -> ChannelBubble(ch, onClick = { nav.channel(ch.url) }) }
-                }
-            }
-        }
-        item("latest") { SectionTitle("Latest") }
-        when (val f = feed) {
-            Load.Loading -> item { LoadingBox() }
-            is Load.Failed -> item { LoadingBox("Couldn't load feed: ${f.message}") }
-            is Load.Ready -> videoGrid(
-                f.value.take(120),
-                { FocusMemory.put("subs", it.url); nav.open(it) },
-                focusUrl, { focusUrl = null },
-            )
-        }
-    }
+    ExploreScreen("Subscriptions")
 }
 
 // ------------------------------------------------------------------ Settings
@@ -154,6 +124,8 @@ fun SubscriptionsScreen() {
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun SettingsScreen() {
+    val options = FeedSettings.options
+    var reset by remember { mutableStateOf(false) }
     var quality by remember { mutableStateOf(History.preferredQuality) }
     var sponsor by remember { mutableStateOf(History.sponsorBlock) }
     var autoplay by remember { mutableStateOf(History.autoplay) }
@@ -175,6 +147,55 @@ fun SettingsScreen() {
         verticalArrangement = Arrangement.spacedBy(28.dp),
     ) {
         item { SectionTitle("Settings") }
+        item {
+            Setting("Content region", "Explore and Home use ${options.country} for regional results.") {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(FeedOptions.regions.keys.toList()) { code ->
+                        Pill(FeedOptions.regions.getValue(code), code == options.region, { FeedSettings.update(options.copy(region = code)) })
+                    }
+                }
+            }
+        }
+        item {
+            Setting("Preferred language", "Boost results in this language when available.") {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(listOf("Auto", "Hindi", "English", "Tamil", "Telugu", "Bengali", "Marathi", "Punjabi", "Malayalam", "Kannada")) { lang ->
+                        Pill(lang, lang == options.language, { FeedSettings.update(options.copy(language = lang)) })
+                    }
+                }
+            }
+        }
+        item {
+            Setting("Preferred topics", "Choose topics to move them higher on Home.") {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(feedCategories) { topic ->
+                        val selected = topic in options.topics
+                        Pill(if (selected) "✓ $topic" else topic, selected, {
+                            FeedSettings.update(options.copy(topics = if (selected) options.topics - topic else options.topics + topic))
+                        })
+                    }
+                }
+            }
+        }
+        listOf("Home" to options.home, "Explore" to options.explore, "Subscriptions" to options.subscriptions).forEach { (name, value) ->
+            item("refresh-$name") {
+                Setting("$name refresh", "Check every $value minutes. Refresh manually anytime.") {
+                    listOf(5, 10, 15, 30, 60).forEach { n ->
+                        Pill("$n min", value == n, { FeedSettings.update(when (name) {
+                            "Home" -> options.copy(home = n)
+                            "Explore" -> options.copy(explore = n)
+                            else -> options.copy(subscriptions = n)
+                        }) })
+                    }
+                }
+            }
+        }
+        item {
+            Setting("Recommendations", "Forget past signals, dislikes and hidden channels. Keep your library and subscriptions.") {
+                Pill(if (reset) "Recommendation history cleared" else "Clear recommendation history", false,
+                    { FeedSettings.reset(); reset = true })
+            }
+        }
         item {
             Column(Modifier.padding(start = ContentStart, end = 32.dp)) {
                 Text("Profiles", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)

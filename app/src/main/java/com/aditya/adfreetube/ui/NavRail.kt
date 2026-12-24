@@ -60,6 +60,7 @@ enum class Tab(val label: String, val icon: ImageVector) {
     Shorts("Shorts", YtIcons.Shorts),
     Subscriptions("Subscriptions", YtIcons.Subscriptions),
     Library("Library", YtIcons.Library),
+    You("You", YtIcons.ThumbUp),
     Music("Music", YtIcons.Headphones),
     Live("Live", YtIcons.Live),
     Movies("Movies & TV", YtIcons.Movies),
@@ -72,9 +73,8 @@ enum class Tab(val label: String, val icon: ImageVector) {
     Settings("Settings", Icons.Default.Settings),
 }
 
-private val MAIN = listOf(Tab.Search, Tab.Home, Tab.Shorts, Tab.Library, Tab.Subscriptions,
-    Tab.Music, Tab.Live, Tab.Movies, Tab.Gaming, Tab.Podcasts, Tab.Explore)
-private val YOU = listOf(Tab.History, Tab.WatchLater, Tab.Playlists, Tab.Liked)
+private val MAIN = listOf(Tab.Search, Tab.Home, Tab.Shorts, Tab.Explore, Tab.Subscriptions)
+private val YOU = listOf(Tab.You, Tab.Library, Tab.History, Tab.WatchLater, Tab.Playlists)
 
 /**
  * Expand labels only while the remote is in the menu. Keep Settings pinned at the bottom.
@@ -149,7 +149,7 @@ private fun RailItem(tab: Tab, isSelected: Boolean, selectedRequester: FocusRequ
         onClick = { onSelect(tab) },
         modifier = Modifier
             .fillMaxWidth()
-            .height(32.dp)
+            .height(38.dp)
             .then(if (isSelected) Modifier.focusRequester(selectedRequester) else Modifier),
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
         colors = ClickableSurfaceDefaults.colors(
@@ -178,12 +178,12 @@ fun BrandLogo(modifier: Modifier = Modifier, label: String? = null) {
             Text("Shorts", color = BrandText, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             return@Row
         }
-        Image(painterResource(R.drawable.logo_mark), "Mera Youtube", modifier = Modifier.size(32.dp))
+        Image(painterResource(R.drawable.logo_mark), "Sharma’s Tube", modifier = Modifier.size(32.dp))
         Spacer(Modifier.width(8.dp))
         Text(
             buildAnnotatedString {
-                withStyle(SpanStyle(color = BrandText)) { append("Mera") }
-                withStyle(SpanStyle(color = BrandRed)) { append(" Youtube") }
+                withStyle(SpanStyle(color = BrandText)) { append("Sharma’s") }
+                withStyle(SpanStyle(color = BrandRed)) { append(" Tube") }
             },
             fontSize = 20.sp, fontWeight = FontWeight.Bold,
         )

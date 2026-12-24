@@ -1,74 +1,162 @@
 package com.aditya.adfreetube.ui
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
-import com.aditya.adfreetube.data.EXPLORE_CATEGORIES
-import com.aditya.adfreetube.data.Video
-import com.aditya.adfreetube.data.YouTube
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.tv.material3.Text
+import com.aditya.adfreetube.data.*
+import kotlinx.coroutines.*
 
-/** Results are kept while the app runs, so switching categories back and forth is instant. */
-private val exploreState = mutableStateMapOf<String, Load<PagedList<Video>>>()
-private var lastCategory = EXPLORE_CATEGORIES.first()
+internal val LocalFeed = staticCompositionLocalOf<TvFeed> { error("Missing feed") }
+internal val LocalSections = staticCompositionLocalOf<Sections> { error("Missing sections") }
 
-/** Explore: trending in India by category (Hindi + English). */
 @Composable
-fun ExploreScreen(section: String? = null) {
-    val nav = LocalNav.current
-    val scope = rememberCoroutineScope()
-    var category by rememberSaveable(section) { mutableStateOf(section ?: lastCategory) }
-    var focusUrl by remember { mutableStateOf(FocusMemory.take("explore")) }
-
-    LaunchedEffect(category) {
-        if (section == null) lastCategory = category
-        if (exploreState[category] is Load.Ready) return@LaunchedEffect
-        exploreState[category] = Load.Loading
-        exploreState[category] = runCatching { YouTube.explore(category) }
-            .fold({ Load.Ready(PagedList(it) { v -> v.url }) }, { Load.Failed(it.message ?: it.toString()) })
-    }
-
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 22.dp, bottom = 300.dp),
-        verticalArrangement = Arrangement.spacedBy(22.dp),
-    ) {
-        item("title") { SectionTitle(section ?: "Explore  •  India") }
-        if (section == null) item("chips") {
-            HorizontalPivot {
-                LazyRow(
-                    contentPadding = PaddingValues(start = ContentStart, end = 32.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    items(EXPLORE_CATEGORIES) { c -> Pill(c, selected = c == category, onClick = { category = c }) }
+fun FeedSkeleton() {
+    val animation = rememberInfiniteTransition(label = "Loading feed")
+    val alpha by animation.animateFloat(.08f, .19f, infiniteRepeatable(tween(850), RepeatMode.Reverse), label = "Pulse")
+    Column(Modifier.fillMaxWidth().padding(horizontal = ContentStart), verticalArrangement = Arrangement.spacedBy(22.dp)) {
+        repeat(2) {
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                repeat(3) {
+                    Column(Modifier.weight(1f)) {
+                        Box(Modifier.fillMaxWidth().aspectRatio(16f/9f).background(Color.White.copy(alpha), RoundedCornerShape(10.dp)))
+                        Box(Modifier.padding(top = 8.dp).fillMaxWidth(.8f).height(14.dp).background(Color.White.copy(alpha), RoundedCornerShape(6.dp)))
+                    }
                 }
             }
         }
-        when (val r = exploreState[category] ?: Load.Loading) {
-            Load.Loading -> item("loading") { LoadingBox() }
-            is Load.Failed -> item("failed") { LoadingBox("Couldn't load: ${r.message}") }
-            is Load.Ready -> videoGrid(
-                r.value.items,
-                onOpen = { FocusMemory.put("explore", it.url); nav.open(it, r.value.items) },
-                focusUrl = focusUrl,
-                onFocusConsumed = { focusUrl = null },
-                onNearEnd = { r.value.loadMore(scope) },
-                loadingMore = r.value.loading,
-                keyPrefix = "explore-$category-",
-            )
+    }
+}
+
+@Composable
+fun FeedRetry(message: String, retry: () -> Unit) {
+    Row(Modifier.padding(start = ContentStart, top = 12.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text(message, color = SubText, fontSize = 14.sp)
+        Pill("Retry", false, retry)
+    }
+}
+
+internal class Sections {
+    var category by mutableStateOf("Popular")
+    val pages = mutableMapOf<String, Section>()
+}
+
+internal class Section {
+    val list = LazyListState()
+    var page by mutableStateOf<PagedList<Video>?>(null)
+    var busy by mutableStateOf(false)
+    var failed by mutableStateOf(false)
+    var pending: Paged<Video>? by mutableStateOf(null)
+    var focus: String? = null
+    var navigating = false
+    var updated = 0L
+
+    private fun apply(result: Paged<Video>) {
+        page = PagedList(result) { it.feedId }
+        pending = null
+        failed = false
+        list.requestScrollToItem(0)
+    }
+
+    suspend fun refresh(feed: TvFeed, name: String, minutes: Int, force: Boolean) {
+        if (busy) return
+        if (force) {
+            navigating = false
+            pending?.let { apply(it); return }
+        }
+        if (!force && System.currentTimeMillis() - updated < minutes * 60000L) return
+        busy = true
+        try {
+            if (page == null) feed.disk.read(name).firstOrNull()?.let { cached ->
+                val profile = FeedSettings.snapshot()
+                val videos = if (name == "Subscriptions") cached.videos.filter { it.creator in profile.subscriptions }
+                    else cached.videos.filter(profile::allowed)
+                if (videos.isNotEmpty()) apply(Paged(videos, null))
+            }
+            val result = feed.section(name, force)
+            if (result == null || result.items.isEmpty()) { failed = true; return }
+            updated = System.currentTimeMillis()
+            failed = false
+            if (navigating && page != null) pending = result else apply(result)
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { failed = true }
+        finally { busy = false }
+    }
+}
+
+@Composable
+fun ExploreScreen(section: String? = null) {
+    val sections = LocalSections.current
+    val category = section ?: sections.category
+    val subscriptions = category == "Subscriptions"
+    val feed = LocalFeed.current
+    val opts = FeedSettings.options
+    val subs = History.subscriptions.toList()
+    val key = if (subscriptions) "subs:${subs.map { it.url }.hashCode()}" else category
+    val model = sections.pages.getOrPut(key) { Section() }
+    val scope = rememberCoroutineScope()
+    val nav = LocalNav.current
+    val owner = LocalLifecycleOwner.current
+    val minutes = if (subscriptions) opts.subscriptions else opts.explore
+    val retry = { scope.launch { model.refresh(feed, category, minutes, true) }; Unit }
+    LaunchedEffect(owner, model, FeedSettings.revision) {
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) { model.refresh(feed, category, minutes, false); delay(60_000) }
+        }
+    }
+    Column(Modifier.fillMaxSize().padding(top = 20.dp).onPreviewKeyEvent {
+            if (it.type == KeyEventType.KeyDown) model.navigating = true
+            false
+        }, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    SectionTitle(section ?: "Explore  •  ${opts.country}")
+                    Pill(when {
+                        model.busy -> "Refreshing…"
+                        model.failed -> "Retry"
+                        model.pending != null -> "New videos ready"
+                        else -> "Refresh"
+                    }, false, retry)
+                }
+            if (subscriptions) {
+                LazyRow(contentPadding = PaddingValues(horizontal = ContentStart), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(subs, key = { it.url }) { c -> ChannelBubble(c, { nav.channel(c.url) }) }
+                }
+            }
+            if (section == null) {
+                val chips = rememberLazyListState(feedCategories.indexOf(category).coerceAtLeast(0))
+                LazyRow(state = chips, contentPadding = PaddingValues(horizontal = ContentStart, vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                    items(feedCategories, key = { it }) { topic -> Pill(topic, topic == category, { sections.category = topic }) }
+                }
+            }
+            if (category == "Popular") {
+                Text("Popular in ${opts.country}  •  Ranked locally by views and recency, not an official chart",
+                    fontSize = 12.sp, color = SubText, modifier = Modifier.padding(start = ContentStart))
+            }
+        var focus by remember(model) { mutableStateOf(model.focus) }
+        LazyColumn(state = model.list, modifier = Modifier.fillMaxWidth().weight(1f),
+            contentPadding = PaddingValues(top = 10.dp, bottom = 270.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            val page = model.page
+            if (model.failed) item("error") { FeedRetry(if (page == null) "No results available" else "Showing saved videos", retry) }
+            if (page == null && !model.failed) item("loading") { FeedSkeleton() }
+            if (page != null) {
+                videoGrid(page.items, onOpen = { v -> model.focus = v.url; nav.open(v, page.items) },
+                    focusUrl = focus, onFocusConsumed = { focus = null; model.focus = null },
+                    keyPrefix = category, shorts = category == "Shorts", onNearEnd = { page.loadMore(scope) }, loadingMore = page.loading)
+                if (page.failed) item("moreRetry") { FeedRetry("Unable to load more") { page.loadMore(scope) } }
+            }
         }
     }
 }

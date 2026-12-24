@@ -11,6 +11,7 @@ import android.view.View
 import android.widget.FrameLayout
 import com.aditya.adfreetube.data.Video
 import com.aditya.adfreetube.data.History
+import com.aditya.adfreetube.data.FeedSettings
 import org.json.JSONArray
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -62,20 +63,30 @@ internal fun EmbeddedPlayer(url: String, startMs: Long = 0, onStep: ((Int) -> Un
         }
         lifecycle.addObserver(observer)
         var recorded = false
+        var played = 0L
+        var length = 0L
+        var advanced = false
         val saveProgress = object : Runnable {
             override fun run() {
                 if (video == null || video.isLive || !web.isAttachedToWindow) return
-                web.evaluateJavascript("(function(){const p=window.player;return p?.getPlayerState?.()===1?[p.getCurrentTime(),p.getDuration()]:[]})()") { raw ->
+                web.evaluateJavascript("(function(){const p=window.player;return p?.getDuration?[p.getCurrentTime(),p.getDuration(),p.getPlayerState()]:[]})()") { raw ->
                     if (!web.isAttachedToWindow) return@evaluateJavascript
                     val data = runCatching { JSONArray(raw) }.getOrNull() ?: return@evaluateJavascript
                     val position = data.optLong(0, 0)
                     val duration = data.optLong(1, 0)
-                    if (position > 0 && duration > 0) {
+                    val state = data.optInt(2, -1)
+                    if (state == 1 && position > 0 && duration > 0) {
+                        played += 5
+                        length = duration
                         if (!recorded && video.title.isNotBlank()) {
                             History.addWatched(video.copy(durationSec = duration))
                             recorded = true
                         }
                         History.savePosition(url, position * 1000, duration * 1000)
+                    } else if (state == 0 && !advanced && recorded && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                        advanced = true
+                        History.savePosition(url, duration * 1000, duration * 1000)
+                        if (History.autoplay && controls.visibility != View.VISIBLE) choices.firstOrNull()?.let { pick.value(it) }
                     }
                 }
                 web.postDelayed(this, 5000)
@@ -146,6 +157,7 @@ internal fun EmbeddedPlayer(url: String, startMs: Long = 0, onStep: ((Int) -> Un
                 post { requestFocus() }
             }
         onDispose {
+            if (video != null) FeedSettings.viewed(video, played, length)
             web.removeCallbacks(saveProgress)
             lifecycle.removeObserver(observer)
             dialog.dismiss()

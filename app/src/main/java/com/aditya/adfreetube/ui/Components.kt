@@ -79,7 +79,7 @@ import kotlinx.coroutines.launch
 
 // Mera Youtube brand palette
 val BrandRed = Color(0xFFFF3030)
-val BrandBackground = Color(0xFF101010)
+val BrandBackground = Color.Black
 val BrandText = Color(0xFFFFFFFF)
 
 val YtRed = BrandRed
@@ -146,19 +146,24 @@ class PagedList<T>(first: Paged<T>, private val keyOf: (T) -> Any) {
     var loading by mutableStateOf(false)
         private set
     val hasMore get() = more != null
+    var failed by mutableStateOf(false)
+        private set
 
     fun loadMore(scope: CoroutineScope) {
         val next = more ?: return
         if (loading) return
         loading = true
+        failed = false
         scope.launch {
             runCatching { next() }
                 .onSuccess { page ->
                     val seen = items.map(keyOf).toHashSet()
-                    items.addAll(page.items.filter { keyOf(it) !in seen })
+                    val fresh = page.items.filter { seen.add(keyOf(it)) }
+                    items.addAll(fresh)
+                    failed = fresh.isEmpty() && page.more != null
                     more = page.more
                 }
-                .onFailure { more = null }
+                .onFailure { failed = it !is kotlinx.coroutines.CancellationException }
             loading = false
         }
     }
@@ -470,9 +475,15 @@ fun Shelf(
                 Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
             }
         } else ShelfTitle(title)
+        val scroll = androidx.compose.foundation.lazy.rememberLazyListState(
+            initialFirstVisibleItemIndex = videos.indexOfFirst { it.url == focusUrl }.coerceAtLeast(0))
+        LaunchedEffect(focusUrl) {
+            val index = videos.indexOfFirst { it.url == focusUrl }
+            if (index >= 0 && scroll.layoutInfo.visibleItemsInfo.none { it.index == index }) scroll.scrollToItem(index)
+        }
         HorizontalPivot {
             LazyRow(
-                
+                state = scroll,
                 contentPadding = PaddingValues(start = ContentStart, end = 400.dp, top = 4.dp, bottom = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(if (shorts) 14.dp else 16.dp),
             ) {
@@ -576,8 +587,8 @@ fun Pill(
         modifier = modifier,
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(8.dp)),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (selected) Color.White else Chip,
-            contentColor = if (selected) Color.Black else Color.White,
+            containerColor = if (selected) Color(0xFF643035) else Chip,
+            contentColor = Color.White,
             focusedContainerColor = Color.White,
             focusedContentColor = Color.Black,
         ),

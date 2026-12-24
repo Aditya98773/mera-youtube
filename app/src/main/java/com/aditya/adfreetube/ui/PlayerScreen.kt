@@ -96,6 +96,8 @@ import androidx.tv.material3.Text
 import coil.compose.AsyncImage
 import com.aditya.adfreetube.data.Channel
 import com.aditya.adfreetube.data.History
+import com.aditya.adfreetube.data.FeedSettings
+import com.aditya.adfreetube.data.feedId
 import com.aditya.adfreetube.data.SponsorBlock
 import com.aditya.adfreetube.data.Video
 import com.aditya.adfreetube.data.YouTube
@@ -188,12 +190,13 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
     fun chapterAt(ms: Long) = chapters.lastOrNull { it.startMs <= ms }?.title
     val upNext = remember(info) { queue.ifEmpty { info?.relatedItems?.toVideos().orEmpty() } }
     val fromQueue = queue.isNotEmpty()
-    val suggestions = remember(url, upNext) {
+    val suggestions = remember(url, upNext, FeedSettings.revision) {
+        val profile = FeedSettings.snapshot()
         val row = nav.browsingRow
         val index = row.indexOfFirst { it.url == url }
         val nearby = if (index < 0) emptyList() else row.drop(index + 1) + row.take(index)
         (upNext + nearby + History.watchLater.items + History.watched())
-            .filterNot { it.isShort || it.url == url }.distinctBy { it.url }
+            .filter { !it.isShort && it.feedId != video.feedId && profile.allowed(it) }.distinctBy { it.feedId }
     }
 
     fun playNext(v: Video) {
@@ -229,8 +232,9 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
                 )
                 load(si, if (startMs > 0) startMs else History.resumePosition(url))
                 History.addWatched(
-                    Video(
-                        url, si.name, si.uploaderName.orEmpty(), si.thumbnails.best(), si.duration,
+                    video.copy(
+                        title = si.name, channel = si.uploaderName.orEmpty(), thumbnail = si.thumbnails.best(), durationSec = si.duration,
+                        views = si.viewCount, isLive = isLiveStream(si),
                         channelUrl = si.uploaderUrl, avatar = si.uploaderAvatars.best(68),
                     )
                 )
@@ -258,6 +262,7 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
     LaunchedEffect(upNext) { upNext.firstOrNull()?.let { YouTube.prefetch(it.url) } }
 
     // Poll playback state for the custom controls + SponsorBlock + resume position.
+    val watchedTicks = remember(url) { longArrayOf(0L) }
     LaunchedEffect(Unit) {
         val skipped = mutableSetOf<SponsorBlock.Segment>()
         var tick = 0
@@ -266,6 +271,7 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
             duration = player.duration.coerceAtLeast(0)
             buffered = player.bufferedPosition
             playing = player.isPlaying
+            if (playing) watchedTicks[0]++
             segments.firstOrNull { position in it.startMs until it.endMs - 500 && it !in skipped }?.let {
                 skipped += it
                 player.seekTo(it.endMs)
@@ -380,6 +386,7 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
         player.addListener(listener)
         lifecycle.addObserver(observer)
         onDispose {
+            if (info != null) FeedSettings.viewed(video, watchedTicks[0] / 4, duration / 1000)
             if (player.duration > 0 && !ended) History.savePosition(url, player.currentPosition, player.duration)
             lifecycle.removeObserver(observer)
             player.removeListener(listener)
@@ -572,8 +579,9 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
                             Icons.Default.ThumbUp,
                             label = si.likeCount.takeIf { it >= 0 }?.let { formatCount(it) },
                             active = liked,
-                            onClick = { History.liked.toggle(current); toast = if (!liked) "Added to Liked videos" else "Removed from Liked videos" },
+                            onClick = { FeedSettings.like(current); toast = if (!liked) "Added to Liked videos" else "Removed from Liked videos" },
                         )
+                        CtrlButton(YtIcons.ThumbDown, { FeedSettings.dislike(current) }, active = current.feedId in FeedSettings.disliked)
                         val saved = url in History.watchLater
                         CtrlButton(
                             YtIcons.WatchLater, active = saved,

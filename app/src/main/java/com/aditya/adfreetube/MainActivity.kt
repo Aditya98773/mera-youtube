@@ -17,6 +17,15 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.DisposableEffect
+import com.aditya.adfreetube.data.FeedSettings
+import com.aditya.adfreetube.data.TvFeed
+import com.aditya.adfreetube.data.feedId
+import com.aditya.adfreetube.data.creator
+import com.aditya.adfreetube.ui.LocalFeed
+import com.aditya.adfreetube.ui.YouScreen
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -238,9 +247,13 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun App(stack: MutableList<Screen>, opening: Int, onRecover: (() -> Unit) -> Unit) {
     val scope = rememberCoroutineScope()
-    val home = remember { HomeModel(scope) }
+    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val options = FeedSettings.options
+    val feed = remember(History.generation, options, FeedSettings.resetAt) { TvFeed(appContext.cacheDir, options) }
+    val home = remember(feed) { HomeModel(scope, feed) }
+    DisposableEffect(home) { onDispose { home.dispose() } }
     val shorts = remember(History.generation) { ShortsFeed() }
-    val search = remember { SearchState(scope) }
+    val search = remember(History.generation) { SearchState(scope) }
     var tab by remember { mutableStateOf(Tab.Home) }
     var railFocused by remember { mutableStateOf(false) }
     val railRequester = remember { FocusRequester() }
@@ -250,11 +263,13 @@ private fun App(stack: MutableList<Screen>, opening: Int, onRecover: (() -> Unit
     var voiceHelp by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
 
-    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     LaunchedEffect(Unit) { com.aditya.adfreetube.update.Updater.dailyCheck(appContext) }
 
     // Navigation back from a player stays in this activity and preserves the browsing position.
-    LaunchedEffect(opening, History.generation) { if (opening > 0) home.refresh() }
+    LaunchedEffect(opening, home) {
+        if (opening > 0 && stack.last() == Screen.Main && tab == Tab.Home)
+            home.refresh(manual = false, launch = opening == 1)
+    }
     onRecover {
         if (stack.last() == Screen.Main) runCatching { railRequester.requestFocus() }
         else focusManager.moveFocus(FocusDirection.Enter).let { if (!it) focusManager.moveFocus(FocusDirection.Next) }
@@ -266,7 +281,7 @@ private fun App(stack: MutableList<Screen>, opening: Int, onRecover: (() -> Unit
         stack.add(s)
     }
 
-    val nav = remember {
+    val nav = remember(History.generation) {
         Nav(
             play = { v, queue -> push(Screen.Player(v, queue)) },
             shorts = { list, i -> push(Screen.Shorts(list, i)) },
@@ -295,6 +310,8 @@ private fun App(stack: MutableList<Screen>, opening: Int, onRecover: (() -> Unit
     if (stack.size > 1) BackHandler { stack.removeAt(stack.lastIndex) }
 
     CompositionLocalProvider(
+        LocalFeed provides feed,
+        com.aditya.adfreetube.ui.LocalSections provides remember(feed) { com.aditya.adfreetube.ui.Sections() },
         LocalNav provides nav,
         LocalVideoMenu provides { v -> menuFor = v },
         // YouTube-style vertical scrolling: the focused row glides to a fixed spot near the top.
@@ -326,7 +343,7 @@ private fun App(stack: MutableList<Screen>, opening: Int, onRecover: (() -> Unit
                     }
                     Row(Modifier.fillMaxSize().background(com.aditya.adfreetube.ui.Bg)) {
                         NavRail(
-                            selected = tab,
+                            selected = if (tab == Tab.Liked) Tab.You else tab,
                             expanded = railFocused,
                             onSelect = {
                                 if (it == Tab.Home) home.refresh()
@@ -360,6 +377,7 @@ private fun App(stack: MutableList<Screen>, opening: Int, onRecover: (() -> Unit
                                 Tab.Search -> SearchScreen(search)
                                 Tab.Subscriptions -> SubscriptionsScreen()
                                 Tab.Library -> LibraryScreen(onOpenTab = { tab = it })
+                                Tab.You -> YouScreen { tab = it }
                                 Tab.History -> com.aditya.adfreetube.ui.HistoryScreen()
                                 Tab.WatchLater -> com.aditya.adfreetube.ui.WatchLaterScreen()
                                 Tab.Playlists -> com.aditya.adfreetube.ui.PlaylistsScreen()
@@ -427,6 +445,7 @@ private fun VideoMenu(v: Video, onDismiss: () -> Unit, nav: Nav, onSaveToPlaylis
             Modifier
                 .width(380.dp)
                 .background(Color(0xFF212121), RoundedCornerShape(14.dp))
+                .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -445,7 +464,12 @@ private fun VideoMenu(v: Video, onDismiss: () -> Unit, nav: Nav, onSaveToPlaylis
             val later = v.url in History.watchLater
             MenuRow(if (later) "Remove from Watch later" else "Save to Watch later") { History.watchLater.toggle(v); onDismiss() }
             val liked = v.url in History.liked
-            MenuRow(if (liked) "Remove from Liked videos" else "Like") { History.liked.toggle(v); onDismiss() }
+            MenuRow(if (liked) "Remove from Liked videos" else "Like") { FeedSettings.like(v); onDismiss() }
+            MenuRow(if (v.feedId in FeedSettings.disliked) "Undo dislike" else "Dislike") { FeedSettings.dislike(v); onDismiss() }
+            MenuRow(if (v.feedId in FeedSettings.hidden) "Show in recommendations" else "Not interested") { FeedSettings.hide(v); onDismiss() }
+            if (v.creator.isNotBlank()) MenuRow(if (v.creator in FeedSettings.blocked) "Recommend this channel again" else "Don't recommend this channel") {
+                FeedSettings.block(v); onDismiss()
+            }
             MenuRow("Save to playlist") { onSaveToPlaylist(v) }
             v.channelUrl?.takeIf { it.isNotBlank() }?.let { url ->
                 MenuRow("Go to channel") { onDismiss(); nav.channel(url) }

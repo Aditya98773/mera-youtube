@@ -26,6 +26,8 @@ class VideoList(val key: String, private val max: Int = 500) {
 
     operator fun contains(url: String) = items.any { it.url == url }
 
+    fun since(time: Long) = items.filter { (addedAt[it.url] ?: 0L) >= time }
+
     fun addFirst(v: Video) {
         items.removeAll { it.url == v.url }
         items.add(0, v)
@@ -89,6 +91,11 @@ internal fun videosFromJson(arr: JSONArray): List<Video> = (0 until arr.length()
         channelUrl = o.optString("channelUrl").ifEmpty { null },
         avatar = o.optString("avatar").ifEmpty { null },
         isShort = o.optBoolean("short"),
+        views = o.optLong("views", -1),
+        uploadedAt = o.optLong("uploadedAt", 0).takeIf { it > 0 },
+        uploaded = o.optLong("uploadedAt", 0).takeIf { it > 0 }?.let(::timeAgo)
+            ?: o.optString("uploaded").ifBlank { null },
+        isLive = o.optBoolean("live"),
     )
 }
 
@@ -106,6 +113,8 @@ internal fun videosToJson(list: List<Video>, at: (Video) -> Long = { 0L }): JSON
                 .put("channelUrl", it.channelUrl ?: "")
                 .put("avatar", it.avatar ?: "")
                 .put("short", it.isShort)
+                .put("views", it.views).put("uploadedAt", it.uploadedAt ?: 0)
+                .put("uploaded", it.uploaded.orEmpty()).put("live", it.isLive)
         )
     }
     return arr
@@ -184,6 +193,7 @@ object History {
             MyPlaylist(o.getString("id"), o.getString("name"), videosFromJson(o.optJSONArray("videos") ?: JSONArray()), o.optLong("at", 0))
         }
         generation++
+        if (com.aditya.adfreetube.AppInfo.isTv) FeedSettings.load(prefs)
     }
 
     // ---- Watch history ----
@@ -196,6 +206,7 @@ object History {
         history.clear()
         prefs.edit().remove("positions").remove("searches").apply()
         progress.clear()
+        if (com.aditya.adfreetube.AppInfo.isTv) FeedSettings.reset()
     }
 
     // ---- Resume positions ----
@@ -324,6 +335,7 @@ object History {
         prefs.getString("searches", "")!!.split('\n').filter { it.isNotBlank() }
 
     fun addSearch(q: String) {
+        if (com.aditya.adfreetube.AppInfo.isTv) FeedSettings.search(q)
         val list = (listOf(q) + recentSearches().filterNot { it.equals(q, true) }).take(10)
         prefs.edit().putString("searches", list.joinToString("\n")).apply()
     }

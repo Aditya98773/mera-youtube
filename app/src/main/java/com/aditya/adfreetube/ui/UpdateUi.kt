@@ -32,7 +32,7 @@ fun startUpdate(context: android.content.Context, scope: kotlinx.coroutines.Coro
         if (!Updater.openInstallPermission(context)) {
             android.widget.Toast.makeText(
                 context,
-                "Allow Mera Youtube in Settings → Apps → Security & restrictions → Install unknown apps, then press Install again.",
+                "Allow Sharma’s Tube in Settings → Apps → Security & restrictions → Install unknown apps, then press Install again.",
                 android.widget.Toast.LENGTH_LONG,
             ).show()
         }
@@ -59,7 +59,7 @@ fun UpdateStrip() {
             when (st) {
                 is Updater.State.Downloading -> "Downloading update… ${st.percent}%"
                 Updater.State.Installing -> "Installing update…"
-                else -> "A new version of Mera Youtube is available"
+                else -> "A new version of Sharma’s Tube is available"
             },
             color = BrandText, fontSize = 13.sp,
         )
@@ -79,7 +79,7 @@ fun UpdateSettings() {
     val st = Updater.state
     Column(Modifier.padding(start = ContentStart, end = 32.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("About & updates", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
-        Text("Mera Youtube ${BuildConfig.VERSION_NAME}  •  Checks for updates once a day", fontSize = 12.sp, color = SubText)
+        Text("Sharma’s Tube ${BuildConfig.VERSION_NAME}  •  Checks for updates once a day", fontSize = 12.sp, color = SubText)
         Text(
             when (st) {
                 Updater.State.Idle -> ""
@@ -100,7 +100,7 @@ fun UpdateSettings() {
         }
         if (st is Updater.State.Available && !Updater.canInstall(context)) {
             Text(
-                "First time only: Android will ask you to allow Mera Youtube to install apps. Allow it, come back, and press Install again.",
+                "First time only: Android will ask you to allow Sharma’s Tube to install apps. Allow it, come back, and press Install again.",
                 fontSize = 11.sp, color = SubText,
             )
         }

@@ -348,7 +348,7 @@ fun ShortsPlayer(feed: ShortsFeed, startIndex: Int, onExit: () -> Unit) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     val liked = v.url in History.liked
                     ShortAction(Icons.Default.ThumbUp, si?.likeCount?.takeIf { it >= 0 }?.let { formatCount(it) } ?: "Like", active = liked) {
-                        History.liked.toggle(v.copy(isShort = true))
+                        com.aditya.adfreetube.data.FeedSettings.like(v.copy(isShort = true))
                     }
                     if (channel.url.isNotEmpty()) {
                         SubscribeButton(channel)

@@ -45,6 +45,26 @@ fun PageTitle(text: String) {
     )
 }
 
+@Composable
+fun YouScreen(onOpenTab: (Tab) -> Unit) {
+    val nav = LocalNav.current
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(24.dp)) {
+        item { PageTitle("You  •  ${com.aditya.adfreetube.data.Profiles.current.name}") }
+        item {
+            LazyRow(contentPadding = PaddingValues(horizontal = ContentStart), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(listOf(Tab.Liked, Tab.History, Tab.WatchLater, Tab.Playlists, Tab.Settings)) { tab ->
+                    Pill(tab.label, false, { onOpenTab(tab) })
+                }
+            }
+        }
+        listOf("Liked videos" to History.liked, "Watch later" to History.watchLater, "Recently watched" to History.history).forEach { (title, data) ->
+            val videos = data.items.toList()
+            if (videos.isNotEmpty()) item(title) { Shelf(title, videos, { nav.open(it, videos) }) }
+        }
+    }
+}
+
 /** Your own playlists and saved YouTube playlists, as cards. */
 private fun allPlaylists(): List<Playlist> =
     History.myPlaylists.map { Playlist("my:" + it.id, it.name, "Your playlist", it.videos.firstOrNull()?.thumbnail, it.videos.size.toLong()) } +

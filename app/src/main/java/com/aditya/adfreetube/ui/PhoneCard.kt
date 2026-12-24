@@ -42,7 +42,7 @@ fun PhonePageCard(title: String = "Use your phone", qrSize: Dp = 150.dp) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (address == null) {
-            Text("Connect the TV to Wi-Fi to use your phone with Mera Youtube.", color = SubText, fontSize = 13.sp)
+            Text("Connect the TV to Wi-Fi to use your phone with Sharma’s Tube.", color = SubText, fontSize = 13.sp)
             return@Row
         }
         val qr = remember(address) { qrBitmap(address) }
@@ -53,7 +53,7 @@ fun PhonePageCard(title: String = "Use your phone", qrSize: Dp = 150.dp) {
             Text("Scan with your phone's camera, or open:", color = SubText, fontSize = 13.sp)
             Text(address, color = BrandRed, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Text("• Search by typing or speaking on your phone\n• Send a YouTube link to play here\n• Import your YouTube subscriptions (Google Takeout)", color = SubText, fontSize = 12.sp, lineHeight = 18.sp)
-            Text("Phone and TV must be on the same Wi-Fi, and Mera Youtube must be open.", color = androidx.compose.ui.graphics.Color(0x88FFFFFF), fontSize = 11.sp)
+            Text("Phone and TV must be on the same Wi-Fi, and Sharma’s Tube must be open.", color = androidx.compose.ui.graphics.Color(0x88FFFFFF), fontSize = 11.sp)
         }
     }
 }

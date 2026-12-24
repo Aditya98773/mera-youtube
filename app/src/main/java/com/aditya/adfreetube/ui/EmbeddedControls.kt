@@ -29,6 +29,8 @@ import androidx.tv.material3.Text
 import coil.compose.AsyncImage
 import com.aditya.adfreetube.data.Channel
 import com.aditya.adfreetube.data.History
+import com.aditya.adfreetube.data.FeedSettings
+import com.aditya.adfreetube.data.feedId
 import com.aditya.adfreetube.data.Video
 import com.aditya.adfreetube.data.formatDuration
 import kotlinx.coroutines.delay
@@ -151,7 +153,8 @@ internal class EmbeddedControls(
                     Row(Modifier.align(Alignment.CenterEnd), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (choices.isNotEmpty()) CtrlButton(YtIcons.SkipNext, { pick(choices.first()) })
                         if (video != null && video.title.isNotBlank()) {
-                            CtrlButton(YtIcons.ThumbUp, { History.liked.toggle(video) }, active = video.url in History.liked)
+                            CtrlButton(YtIcons.ThumbUp, { FeedSettings.like(video) }, active = video.url in History.liked)
+                            CtrlButton(YtIcons.ThumbDown, { FeedSettings.dislike(video) }, active = video.feedId in FeedSettings.disliked)
                             CtrlButton(YtIcons.WatchLater, { History.watchLater.toggle(video) }, active = video.url in History.watchLater)
                         }
                         CtrlButton(Icons.Default.Settings, { open(Page.Settings) })

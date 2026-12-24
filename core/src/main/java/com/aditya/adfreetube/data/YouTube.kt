@@ -288,8 +288,8 @@ object YouTube {
 
     // ---------------------------------------------------------------- Channels & playlists
 
-    private val channelCache = mutableMapOf<String, ChannelPage>()
-    private val tabCache = mutableMapOf<String, Paged<Any>>()
+    private val channelCache = java.util.concurrent.ConcurrentHashMap<String, ChannelPage>()
+    private val tabCache = java.util.concurrent.ConcurrentHashMap<String, Paged<Any>>()
 
     suspend fun channel(url: String): ChannelPage = channelCache[url] ?: withContext(Work) {
         val info = ChannelInfo.getInfo(service, url)
@@ -360,7 +360,7 @@ object YouTube {
         }
     }
 
-    private var feedCache: Triple<List<String>, Long, List<Video>>? = null
+    @Volatile private var feedCache: Triple<List<String>, Long, List<Video>>? = null
 
     /** Newest uploads from subscribed channels, via their lightweight RSS feeds. Cached for 10 minutes. */
     suspend fun subscriptionFeed(limitChannels: Int = Int.MAX_VALUE, refresh: Boolean = false): List<Video> = withContext(Work) {
@@ -369,11 +369,15 @@ object YouTube {
         if (!refresh) feedCache?.let { (k, at, videos) ->
             if (k == key && System.currentTimeMillis() - at < 10 * 60_000) return@withContext videos
         }
-        val gate = Semaphore(6)
+        uploads(channels).also { if (it.isNotEmpty()) feedCache = Triple(key, System.currentTimeMillis(), it) }
+    }
+
+    private val rssGate = Semaphore(4)
+    internal suspend fun uploads(channels: List<Channel>): List<Video> = withContext(Work) {
         coroutineScope {
             channels.map { ch ->
                 async {
-                    gate.withPermit {
+                    rssGate.withPermit {
                         runCatching {
                             val ex = service.getFeedExtractor(ch.url)
                             ex.fetchPage()
@@ -384,7 +388,6 @@ object YouTube {
             }.awaitAll().flatten()
         }.filterNot { it.url.contains("/shorts/") }
             .sortedByDescending { it.uploadedAt ?: 0L }
-            .also { feedCache = Triple(key, System.currentTimeMillis(), it) }
     }
 
     private var shortsCache: Pair<Long, List<Video>>? = null

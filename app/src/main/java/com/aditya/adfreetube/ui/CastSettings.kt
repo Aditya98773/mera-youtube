@@ -52,7 +52,7 @@ fun CastSettings() {
                 Text("Link once: on your phone open YouTube → Settings → Watch on TV → Enter TV code, and type:", color = SubText, fontSize = 13.sp)
                 Text(Lounge.pairingCode ?: "Getting code…", color = BrandRed, fontSize = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
                 Text(
-                    "After that, tap the Cast button in YouTube and choose \"Mera Youtube\". Videos play here without ads.",
+                    "After that, tap the Cast button in YouTube and choose \"Mera Youtube\".",
                     color = SubText, fontSize = 12.sp,
                 )
                 Text(
