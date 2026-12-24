@@ -327,6 +327,7 @@ private fun App(stack: MutableList<Screen>, opening: Int, onRecover: (() -> Unit
                     Row(Modifier.fillMaxSize().background(com.aditya.adfreetube.ui.Bg)) {
                         NavRail(
                             selected = tab,
+                            expanded = railFocused,
                             onSelect = {
                                 if (it == Tab.Home) home.refresh()
                                 tab = it
@@ -336,8 +337,12 @@ private fun App(stack: MutableList<Screen>, opening: Int, onRecover: (() -> Unit
                             onProfile = { push(Screen.Profiles) },
                             onRight = {
                                 // Back into the content, onto the item that was focused before opening the menu.
-                                runCatching { contentRequester.requestFocus() }
-                                if (railFocused) focusManager.moveFocus(FocusDirection.Right)
+                                val target = home.featured?.url
+                                if (tab == Tab.Home && target != null) home.pendingFocus = target
+                                else {
+                                    runCatching { contentRequester.requestFocus() }
+                                    if (railFocused) focusManager.moveFocus(FocusDirection.Right)
+                                }
                             },
                         )
                     Box(Modifier.weight(1f).fillMaxHeight()) {
@@ -348,8 +353,9 @@ private fun App(stack: MutableList<Screen>, opening: Int, onRecover: (() -> Unit
                             label = "tabs",
                         ) { t ->
                             when (t) {
-                                Tab.Home -> HomeScreen(home)
+                                Tab.Home -> HomeScreen(home, onSearch = { tab = Tab.Search }, onVoice = { voiceHelp = true })
                                 Tab.Explore -> ExploreScreen()
+                                Tab.Music, Tab.Live, Tab.Movies, Tab.Gaming, Tab.Podcasts -> ExploreScreen(t.name)
                                 Tab.Shorts -> ShortsTab(shorts, scope)
                                 Tab.Search -> SearchScreen(search)
                                 Tab.Subscriptions -> SubscriptionsScreen()

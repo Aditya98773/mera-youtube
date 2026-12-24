@@ -5,10 +5,10 @@ import android.view.KeyEvent
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.app.Dialog
+import androidx.activity.ComponentDialog
 import android.view.WindowManager
 import android.view.View
-import android.widget.LinearLayout
+import android.widget.FrameLayout
 import com.aditya.adfreetube.data.Video
 import com.aditya.adfreetube.data.History
 import org.json.JSONArray
@@ -38,15 +38,14 @@ internal fun EmbeddedPlayer(url: String, startMs: Long = 0, onStep: ((Int) -> Un
     val pick = rememberUpdatedState(onPick)
     DisposableEffect(context, lifecycle, id, startMs) {
         // Keep the browser's hardware surface outside the animated Compose screen.
-        val dialog = Dialog(context, android.R.style.Theme_Material_NoActionBar_Fullscreen)
+        val dialog = ComponentDialog(context, android.R.style.Theme_Material_NoActionBar_Fullscreen)
         dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED)
         val web = WebView(context)
         val controls = EmbeddedControls(web, video, choices) { pick.value(it) }
-        val layout = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
+        val layout = FrameLayout(context).apply {
             setBackgroundColor(android.graphics.Color.BLACK)
-            addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
-            addView(controls, LinearLayout.LayoutParams(-1, -2))
+            addView(web, FrameLayout.LayoutParams(-1, -1))
+            addView(controls, FrameLayout.LayoutParams(-1, -1))
         }
         dialog.setContentView(layout)
         dialog.setOnCancelListener { exit.value() }

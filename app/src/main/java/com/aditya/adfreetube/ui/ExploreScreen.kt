@@ -27,14 +27,14 @@ private var lastCategory = EXPLORE_CATEGORIES.first()
 
 /** Explore: trending in India by category (Hindi + English). */
 @Composable
-fun ExploreScreen() {
+fun ExploreScreen(section: String? = null) {
     val nav = LocalNav.current
     val scope = rememberCoroutineScope()
-    var category by rememberSaveable { mutableStateOf(lastCategory) }
+    var category by rememberSaveable(section) { mutableStateOf(section ?: lastCategory) }
     var focusUrl by remember { mutableStateOf(FocusMemory.take("explore")) }
 
     LaunchedEffect(category) {
-        lastCategory = category
+        if (section == null) lastCategory = category
         if (exploreState[category] is Load.Ready) return@LaunchedEffect
         exploreState[category] = Load.Loading
         exploreState[category] = runCatching { YouTube.explore(category) }
@@ -46,8 +46,8 @@ fun ExploreScreen() {
         contentPadding = PaddingValues(top = 22.dp, bottom = 300.dp),
         verticalArrangement = Arrangement.spacedBy(22.dp),
     ) {
-        item("title") { SectionTitle("Explore  •  India") }
-        item("chips") {
+        item("title") { SectionTitle(section ?: "Explore  •  India") }
+        if (section == null) item("chips") {
             HorizontalPivot {
                 LazyRow(
                     contentPadding = PaddingValues(start = ContentStart, end = 32.dp),

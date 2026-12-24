@@ -1,6 +1,10 @@
 package com.aditya.adfreetube.ui
 
 import androidx.compose.foundation.Image
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,6 +23,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -55,6 +60,11 @@ enum class Tab(val label: String, val icon: ImageVector) {
     Shorts("Shorts", YtIcons.Shorts),
     Subscriptions("Subscriptions", YtIcons.Subscriptions),
     Library("Library", YtIcons.Library),
+    Music("Music", YtIcons.Headphones),
+    Live("Live", YtIcons.Live),
+    Movies("Movies & TV", YtIcons.Movies),
+    Gaming("Gaming", YtIcons.Gaming),
+    Podcasts("Podcasts", YtIcons.Mic),
     History("History", YtIcons.History),
     WatchLater("Watch later", YtIcons.WatchLater),
     Playlists("Playlists", YtIcons.PlaylistPlay),
@@ -62,34 +72,41 @@ enum class Tab(val label: String, val icon: ImageVector) {
     Settings("Settings", Icons.Default.Settings),
 }
 
-private val MAIN = listOf(Tab.Search, Tab.Home, Tab.Explore, Tab.Shorts, Tab.Subscriptions, Tab.Library)
-private val YOU = listOf(Tab.History, Tab.WatchLater, Tab.Playlists)
+private val MAIN = listOf(Tab.Search, Tab.Home, Tab.Shorts, Tab.Library, Tab.Subscriptions,
+    Tab.Music, Tab.Live, Tab.Movies, Tab.Gaming, Tab.Podcasts, Tab.Explore)
+private val YOU = listOf(Tab.History, Tab.WatchLater, Tab.Playlists, Tab.Liked)
 
 /**
- * YouTube TV style side menu, always open: profile on top, main sections, a "You" section and
- * Settings at the bottom. Focus entering the menu lands on the selected item; Right goes back to the content.
+ * Expand labels only while the remote is in the menu. Keep Settings pinned at the bottom.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun NavRail(
     selected: Tab?,
+    expanded: Boolean,
     onSelect: (Tab) -> Unit,
     selectedRequester: FocusRequester,
     onRailFocus: (Boolean) -> Unit,
     onRight: () -> Unit,
     onProfile: () -> Unit,
 ) {
+    val width = animateDpAsState(if (expanded) RailWidth else 58.dp, label = "navigation width").value
+    val labels = width > 156.dp
+    LaunchedEffect(expanded) {
+        if (expanded && selected != null) selectedRequester.requestFocus()
+    }
     Column(
         Modifier
             .fillMaxHeight()
-            .width(RailWidth)
+            .width(width)
             .background(Bg)
             .onFocusChanged { onRailFocus(it.hasFocus) }
             .focusProperties { enter = { selectedRequester } }
+            .focusGroup()
             .onPreviewKeyEvent { e ->
                 if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionRight) { onRight(); true } else false
             }
-            .padding(start = 10.dp, end = 10.dp, top = 14.dp, bottom = 10.dp),
+            .padding(horizontal = 8.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(1.dp),
     ) {
         // Profile
@@ -104,20 +121,20 @@ fun NavRail(
             ),
             scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         ) {
-            Row(Modifier.fillMaxHeight().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                ProfileAvatar(p, 30.dp)
+            Row(Modifier.fillMaxHeight().padding(start = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                ProfileAvatar(p, 28.dp)
                 Spacer(Modifier.width(12.dp))
-                Text(p.name, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (labels) Text(p.name, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         Spacer(Modifier.height(6.dp))
-        MAIN.forEach { RailItem(it, it == selected, selectedRequester, onSelect) }
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            MAIN.forEach { RailItem(it, it == selected, selectedRequester, onSelect, labels, expanded) }
+            Divider()
+            YOU.forEach { RailItem(it, it == selected, selectedRequester, onSelect, labels, expanded) }
+        }
         Divider()
-        Text("You", color = SubText, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 14.dp, bottom = 2.dp))
-        YOU.forEach { RailItem(it, it == selected, selectedRequester, onSelect) }
-        Spacer(Modifier.weight(1f))
-        Divider()
-        RailItem(Tab.Settings, selected == Tab.Settings, selectedRequester, onSelect)
+        RailItem(Tab.Settings, selected == Tab.Settings, selectedRequester, onSelect, labels, expanded)
     }
 }
 
@@ -127,26 +144,26 @@ private fun Divider() {
 }
 
 @Composable
-private fun RailItem(tab: Tab, isSelected: Boolean, selectedRequester: FocusRequester, onSelect: (Tab) -> Unit) {
+private fun RailItem(tab: Tab, isSelected: Boolean, selectedRequester: FocusRequester, onSelect: (Tab) -> Unit, labels: Boolean, expanded: Boolean) {
     Surface(
         onClick = { onSelect(tab) },
         modifier = Modifier
             .fillMaxWidth()
-            .height(34.dp)
+            .height(32.dp)
             .then(if (isSelected) Modifier.focusRequester(selectedRequester) else Modifier),
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (isSelected) Color(0xFFE8E8E8) else Color.Transparent,
-            contentColor = if (isSelected) Color.Black else Color.White,
+            containerColor = if (isSelected && !expanded) Chip else Color.Transparent,
+            contentColor = if (isSelected || expanded) Color.White else SubText,
             focusedContainerColor = Color.White,
             focusedContentColor = Color.Black,
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f),
     ) {
-        Row(Modifier.fillMaxHeight().padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxHeight().padding(start = 11.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(tab.icon, contentDescription = tab.label, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(16.dp))
-            Text(tab.label, fontSize = 14.sp, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal)
+            if (labels) Text(tab.label, fontSize = 14.sp, maxLines = 1, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal)
         }
     }
 }

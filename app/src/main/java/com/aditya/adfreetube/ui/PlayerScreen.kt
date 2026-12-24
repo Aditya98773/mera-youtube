@@ -15,6 +15,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -132,7 +133,7 @@ fun rememberTvPlayer(context: Context): ExoPlayer {
     return player
 }
 
-private enum class Panel { None, Settings, Info, Chapters }
+private enum class Panel { None, Settings, Info, Chapters, More }
 
 /** A chapter of the video, from the creator's timestamps. */
 private data class Chapter(val title: String, val startMs: Long, val thumbnail: String?)
@@ -177,6 +178,7 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
 
     val rootFocus = remember { FocusRequester() }
     val seekFocus = remember { FocusRequester() }
+    var seeking by remember { mutableStateOf(false) }
     val chapters = remember(info) {
         runCatching { info?.streamSegments.orEmpty() }.getOrDefault(emptyList())
             .map { Chapter(it.title.orEmpty(), it.startTimeSeconds * 1000L, it.previewUrl) }
@@ -186,6 +188,13 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
     fun chapterAt(ms: Long) = chapters.lastOrNull { it.startMs <= ms }?.title
     val upNext = remember(info) { queue.ifEmpty { info?.relatedItems?.toVideos().orEmpty() } }
     val fromQueue = queue.isNotEmpty()
+    val suggestions = remember(url, upNext) {
+        val row = nav.browsingRow
+        val index = row.indexOfFirst { it.url == url }
+        val nearby = if (index < 0) emptyList() else row.drop(index + 1) + row.take(index)
+        (upNext + nearby + History.watchLater.items + History.watched())
+            .filterNot { it.isShort || it.url == url }.distinctBy { it.url }
+    }
 
     fun playNext(v: Video) {
         nav.play(v, if (fromQueue) queue.dropWhile { it.url != v.url }.drop(1) else emptyList())
@@ -396,16 +405,12 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
 
     if (botCheck) {
         BackHandler(onBack = onExit)
-        val choices = remember(url, queue) {
-            val row = nav.browsingRow
-            val index = row.indexOfFirst { it.url == url }
-            val nearby = if (index < 0) emptyList() else row.drop(index + 1) + row.take(index)
-            (queue + nearby + History.watchLater.items + History.watched())
-                .filterNot { it.isShort || it.url == url }.distinctBy { it.url }
-        }
         val resume = remember(url, startMs) { if (startMs > 0) startMs else History.resumePosition(url) }
+        val details = remember(video) {
+            if (video.title.isNotBlank()) video else History.watched().firstOrNull { it.url == url } ?: video
+        }
         EmbeddedPlayer(url, resume,
-            video = video, choices = choices, onPick = ::playNext, onExit = onExit)
+            video = details, choices = suggestions, onPick = ::playNext, onExit = onExit)
         return
     }
 
@@ -419,6 +424,11 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 lastKey = System.currentTimeMillis()
                 if (ended) autoplayCancelled = true
+                if (e.key == Key.DirectionDown && (!controls || !seeking) && panel == Panel.None && info != null && suggestions.isNotEmpty()) {
+                    controls = true
+                    panel = Panel.More
+                    return@onPreviewKeyEvent true
+                }
                 when (e.key) {
                     Key.MediaPlayPause -> { togglePlay(); controls = true; true }
                     Key.MediaPlay -> { player.play(); true }
@@ -428,7 +438,7 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
                     Key.MediaNext -> { upNext.firstOrNull()?.let(::playNext); true }
                     else -> if (!controls && info != null && panel == Panel.None) {
                         when (e.key) {
-                            Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { togglePlay(); controls = true; true }
+                            Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { controls = true; true }
                             Key.DirectionLeft -> { seekBy(-10_000); controls = true; true }
                             Key.DirectionRight -> { seekBy(10_000); controls = true; true }
                             Key.DirectionUp, Key.DirectionDown -> { controls = true; true }
@@ -450,7 +460,8 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
                     setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                 }
             },
-            modifier = Modifier.fillMaxSize(),
+            modifier = if (panel == Panel.Settings) Modifier.align(Alignment.CenterStart).fillMaxWidth(.63f)
+                .padding(start = 28.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(14.dp)) else Modifier.fillMaxSize(),
         )
 
         val si = info
@@ -482,8 +493,15 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
             Icon(YtIcons.Pause, null, tint = Color.White, modifier = Modifier.align(Alignment.Center).size(56.dp))
         }
 
+        if (controls && panel == Panel.None && si != null) {
+            Box(Modifier.fillMaxWidth().height(155.dp).background(Brush.verticalGradient(listOf(Color(0xB0000000), Color.Transparent)))) {
+                PlaybackTitle(si.name, si.uploaderName.orEmpty(), si.viewCount,
+                    runCatching { si.uploadDate?.let { timeAgo(it.instant.toEpochMilli()) } }.getOrNull() ?: video.uploaded)
+            }
+        }
+        if (panel == Panel.More) MoreVideos(suggestions, ::playNext) { panel = Panel.None }
         AnimatedVisibility(
-            visible = (controls || !firstFrame) && (si != null || error == null) && !blocked && !botCheck,
+            visible = panel == Panel.None && (controls || !firstFrame) && (si != null || error == null) && !blocked && !botCheck,
             enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 6 },
             exit = fadeOut(tween(220)) + slideOutVertically(tween(220)) { it / 6 },
             modifier = Modifier.align(Alignment.BottomStart),
@@ -497,31 +515,8 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
                 Modifier
                     .fillMaxWidth()
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000), Color(0xF2000000))))
-                    .padding(top = 80.dp, bottom = 20.dp)
+                    .padding(top = 60.dp, bottom = 6.dp)
             ) {
-                // Title + channel
-                Row(Modifier.padding(horizontal = 40.dp), verticalAlignment = Alignment.CenterVertically) {
-                    AsyncImage(
-                        channel.avatar, null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(40.dp).clip(CircleShape).background(Chip),
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(si?.name ?: video.title, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            listOf(
-                                channel.name,
-                                si?.uploaderSubscriberCount?.takeIf { it >= 0 }?.let { "${formatCount(it)} subscribers" }.orEmpty(),
-                                formatViews(si?.viewCount ?: video.views),
-                                si?.let { s -> runCatching { s.uploadDate?.let { timeAgo(it.instant.toEpochMilli()) } }.getOrNull() ?: s.textualUploadDate }
-                                    ?: video.uploaded.orEmpty(),
-                            ).filter { it.isNotBlank() }.joinToString(" • "),
-                            fontSize = 12.sp, color = SubText, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-
                 if (si != null) {
                     // Seek bar
                     Row(
@@ -536,7 +531,7 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
                             onSeekTo = { ms -> player.seekTo(ms); position = ms },
                             onCenter = ::togglePlay,
                             preview = { ms -> SeekPreview(frames, ms, chapterAt(ms)) },
-                            modifier = Modifier.weight(1f).focusRequester(seekFocus),
+                            modifier = Modifier.weight(1f).onFocusChanged { seeking = it.isFocused },
                         )
                         Spacer(Modifier.width(14.dp))
                         val shown = scrubPos ?: position
@@ -552,10 +547,17 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        CtrlButton(if (playing) YtIcons.Pause else Icons.Default.PlayArrow, onClick = ::togglePlay)
+                        if (channel.url.isNotEmpty()) {
+                            PillButton(channel.name, onClick = { nav.channel(channel.url) })
+                            SubscribeButton(channel)
+                        }
+                        CtrlButton(Icons.Default.Info, onClick = { panel = Panel.Info })
+                        Spacer(Modifier.weight(1f))
                         CtrlButton(YtIcons.FastRewind, onClick = { seekBy(-10_000) })
+                        CtrlButton(if (playing) YtIcons.Pause else Icons.Default.PlayArrow, onClick = ::togglePlay, modifier = Modifier.focusRequester(seekFocus))
                         CtrlButton(YtIcons.FastForward, onClick = { seekBy(10_000) })
                         if (upNext.isNotEmpty()) CtrlButton(YtIcons.SkipNext, onClick = { playNext(upNext.first()) })
+                        Spacer(Modifier.weight(1f))
                         if (hasCaptions) {
                             CtrlButton(YtIcons.ClosedCaption, active = captionsOn, onClick = {
                                 captionsOn = !captionsOn
@@ -564,7 +566,6 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
                                 toast = if (captionsOn) "Captions on" else "Captions off"
                             })
                         }
-                        CtrlButton(Icons.Default.Settings, label = quality.takeIf { it.isNotEmpty() && it != "Live" }, onClick = { panel = Panel.Settings })
                         val current = Video(url, si.name, si.uploaderName.orEmpty(), si.thumbnails.best(), si.duration, channelUrl = si.uploaderUrl, avatar = si.uploaderAvatars.best(68))
                         val liked = url in History.liked
                         CtrlButton(
@@ -578,7 +579,7 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
                             YtIcons.WatchLater, active = saved,
                             onClick = { History.watchLater.toggle(current); toast = if (!saved) "Saved to Watch later" else "Removed from Watch later" },
                         )
-                        if (chapters.isNotEmpty()) CtrlButton(YtIcons.Chapters, label = "Chapters", onClick = { panel = Panel.Chapters })
+                        if (chapters.isNotEmpty()) CtrlButton(YtIcons.Chapters, onClick = { panel = Panel.Chapters })
                         if (!isLiveStream(si)) {
                             CtrlButton(YtIcons.Headphones, active = audioOnly, onClick = {
                                 audioOnly = !audioOnly
@@ -588,31 +589,10 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
                             })
                         }
                         CtrlButton(YtIcons.PlaylistAdd, onClick = { savingToPlaylist = true })
-                        CtrlButton(Icons.Default.Info, onClick = { panel = Panel.Info })
-                        Spacer(Modifier.weight(1f))
-                        if (channel.url.isNotEmpty()) {
-                            PillButton(channel.name, onClick = { nav.channel(channel.url) })
-                            SubscribeButton(channel)
-                        }
+                        CtrlButton(Icons.Default.Settings, onClick = { panel = Panel.Settings })
                     }
 
-                    // Up next — press Down to reach it
-                    if (upNext.isNotEmpty()) {
-                        Text(
-                            (if (countdown > 0) "Up next in $countdown" else if (fromQueue) "Next in queue" else "Up next"),
-                            fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White,
-                            modifier = Modifier.padding(start = 40.dp, top = 14.dp, bottom = 8.dp),
-                        )
-                        HorizontalPivot(40.dp) {
-                            LazyRow(
-                                
-                                contentPadding = PaddingValues(start = 40.dp, end = 400.dp, top = 4.dp, bottom = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            ) {
-                                items(upNext, key = { it.url }) { v -> VideoCard(v, onClick = { playNext(v) }, width = 170.dp) }
-                            }
-                        }
-                    }
+                    MorePreview(suggestions)
                 }
             }
         }
@@ -707,7 +687,7 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
  * that moment; the jump happens when you stop pressing, so the TV isn't asked to seek on every press.
  */
 @Composable
-private fun SeekBar(
+internal fun SeekBar(
     position: Long,
     duration: Long,
     buffered: Long,
@@ -722,7 +702,7 @@ private fun SeekBar(
 ) {
     var focused by remember { mutableStateOf(false) }
     val barHeight = if (focused) 6.dp else 4.dp
-    val knob = if (focused) 16.dp else 0.dp
+    val knob = if (focused) 16.dp else 10.dp
     LaunchedEffect(scrub) {
         val target = scrub ?: return@LaunchedEffect
         delay(650)
@@ -782,7 +762,7 @@ private fun SeekBar(
                 Modifier
                     .offset(x = w * f - knob / 2)
                     .size(knob)
-                    .background(YtRed, CircleShape)
+                    .background(Color.White, CircleShape)
             )
         }
         // Preview picture above the knob while skipping
@@ -834,12 +814,13 @@ private fun isLiveStream(si: StreamInfo) =
         si.streamType == org.schabi.newpipe.extractor.stream.StreamType.AUDIO_LIVE_STREAM
 
 @Composable
-private fun CtrlButton(icon: ImageVector, onClick: () -> Unit, label: String? = null, active: Boolean = false) {
+internal fun CtrlButton(icon: ImageVector, onClick: () -> Unit, label: String? = null, active: Boolean = false, modifier: Modifier = Modifier) {
     Surface(
         onClick = onClick,
+        modifier = modifier,
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(24.dp)),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (active) Color(0x55FFFFFF) else Color.Transparent,
+            containerColor = if (active) Color(0x77FFFFFF) else Color(0x66151515),
             contentColor = Color.White,
             focusedContainerColor = Color.White,
             focusedContentColor = Color.Black,
@@ -876,15 +857,15 @@ private fun PillButton(text: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun MenuItem(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun MenuItem(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Surface(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(8.dp)),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = Color.Transparent,
+            containerColor = Color(0xFF152440),
             contentColor = Color.White,
-            focusedContainerColor = Color.White,
+            focusedContainerColor = Color(0xFFB0DEFF),
             focusedContentColor = Color.Black,
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
@@ -907,12 +888,13 @@ private fun SettingsPanel(
     Column(
         Modifier
             .fillMaxHeight()
-            .width(260.dp)
-            .background(Color(0xF2181818))
+            .fillMaxWidth(.36f)
+            .background(Color(0xFF091225))
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
+        Text("Settings", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.padding(8.dp))
         Text("Quality", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.padding(8.dp))
         qualities.forEach { h ->
             MenuItem(
@@ -923,7 +905,8 @@ private fun SettingsPanel(
         }
         Text("Playback speed", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.padding(start = 8.dp, top = 16.dp, bottom = 8.dp))
         listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { s ->
-            MenuItem(if (s == 1f) "Normal" else "${s}x", s == speed, { onSpeed(s) })
+            MenuItem(if (s == 1f) "Normal" else "${s}x", s == speed, { onSpeed(s) },
+                if (selected == null && s == speed) Modifier.focusRequester(first) else Modifier)
         }
     }
 }

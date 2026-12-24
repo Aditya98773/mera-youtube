@@ -12,6 +12,9 @@ object YtIcons {
         .addPath(PathParser().parsePathString(path).toNodes(), fill = SolidColor(Color.White))
         .build()
 
+    val Live = icon("Live", "M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6M7 7l1.5 1.5a5 5 0 0 0 0 7L7 17a7 7 0 0 1 0-10M17 7a7 7 0 0 1 0 10l-1.5-1.5a5 5 0 0 0 0-7zM4 4l1.5 1.5a9 9 0 0 0 0 13L4 20A11 11 0 0 1 4 4M20 4a11 11 0 0 1 0 16l-1.5-1.5a9 9 0 0 0 0-13z")
+    val Movies = icon("Movies", "M2 4h20v16H2zM4 9v9h16V9zM5 5v2h3V5zm6 0v2h3V5zm6 0v2h3V5zM10 10l6 3.5-6 3.5z")
+    val Gaming = icon("Gaming", "M6 5h12q2 0 3 3l2 10q0 3-3 2l-4-4H8l-4 4q-3 1-3-2L3 8q1-3 3-3zM6 8v2H4v2h2v2h2v-2h2v-2H8V8zM15 11v2h2v-2zM18 8v2h2V8z")
     val Explore = icon(
         "Explore",
         "M12 10.9c-.61 0-1.1.49-1.1 1.1s.49 1.1 1.1 1.1c.61 0 1.1-.49 1.1-1.1s-.49-1.1-1.1-1.1zM12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm2.19 12.19L6 18l3.81-8.19L18 6l-3.81 8.19z",

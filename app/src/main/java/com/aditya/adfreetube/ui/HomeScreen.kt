@@ -3,6 +3,7 @@ package com.aditya.adfreetube.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,6 +15,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.Surface
+import androidx.tv.material3.Icon
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -45,6 +50,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.unit.dp
 import com.aditya.adfreetube.data.Video
 import com.aditya.adfreetube.data.VideoRow
@@ -122,7 +128,7 @@ class HomeModel(val scope: CoroutineScope) {
                         firstUrl = v.url
                         pendingFocus = v.url
                         featured = v
-                        if (!first) runCatching { this@HomeModel.list.scrollToItem(0) }
+                        this@HomeModel.list.requestScrollToItem(0)
                     }
                     first = false
                 }
@@ -137,7 +143,7 @@ class HomeModel(val scope: CoroutineScope) {
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-fun HomeScreen(model: HomeModel) {
+fun HomeScreen(model: HomeModel, onSearch: () -> Unit, onVoice: () -> Unit) {
     val nav = LocalNav.current
     val consumed = { model.pendingFocus = null }
 
@@ -145,18 +151,41 @@ fun HomeScreen(model: HomeModel) {
     var focused by remember { mutableStateOf<Video?>(null) }
     LaunchedEffect(focused) {
         val v = focused ?: return@LaunchedEffect
-        if (v.url != model.firstUrl) model.userMoved = true
         delay(220)
         model.featured = v
     }
 
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().onPreviewKeyEvent { event ->
+        // Focus can also change when an earlier shelf finishes loading. Only remote input
+        // should stop us from bringing the newest top shelf into view.
+        if (event.type == KeyEventType.KeyDown) model.userMoved = true
+        false
+    }) {
+        Row(Modifier.padding(start = ContentStart, top = 18.dp, bottom = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            val colors = ClickableSurfaceDefaults.colors(containerColor = Chip, contentColor = Color.White,
+                focusedContainerColor = Color.White, focusedContentColor = Color.Black)
+            Surface(onClick = onVoice, colors = colors, shape = ClickableSurfaceDefaults.shape(CircleShape)) {
+                Icon(YtIcons.Mic, "Voice search", modifier = Modifier.padding(8.dp).size(20.dp))
+            }
+            Surface(onClick = onSearch, colors = colors, shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(22.dp)),
+                modifier = Modifier.fillMaxWidth(.43f).height(36.dp)) {
+                Row(Modifier.fillMaxHeight().padding(horizontal = 15.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Tab.Search.icon, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text("Search", fontSize = 15.sp)
+                }
+            }
+        }
         UpdateStrip()
         CompositionLocalProvider(LocalFocusedVideo provides { v: Video -> focused = v }) {
+            BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+            // Follow the animated rail width, including intermediate frames during expansion.
+            val available = maxWidth - ContentStart
             LazyColumn(
                 state = model.list,
-                modifier = Modifier.fillMaxWidth().weight(1f),
-                contentPadding = PaddingValues(top = 24.dp, bottom = 300.dp),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(top = 6.dp, bottom = 300.dp),
                 verticalArrangement = Arrangement.spacedBy(22.dp),
             ) {
                 when (val r = model.rows) {
@@ -169,7 +198,8 @@ fun HomeScreen(model: HomeModel) {
                                 // The first row is bigger, like "Recommended for you" in YouTube TV.
                                 Shelf(
                                     row.title, row.videos,
-                                    cardWidth = if (i == 0) 250.dp else CardWidth,
+                                    cardWidth = available * (if (i == 0) .39f else .36f),
+                                    shortWidth = available * .20f,
                                     onOpen = { model.pendingFocus = it.url; nav.open(it, row.videos) },
                                     shorts = row.shorts,
                                     focusUrl = if (i == targetRow) model.pendingFocus else null,
@@ -179,6 +209,7 @@ fun HomeScreen(model: HomeModel) {
                         }
                     }
                 }
+            }
             }
         }
     }

@@ -87,7 +87,7 @@ val Bg = BrandBackground
 val SubText = Color(0xFFAAAAAA)
 val Chip = Color(0xFF272727)
 
-/** The side menu is always open (YouTube TV style); content sits to its right. */
+/** Expanded width of the navigation menu. */
 val RailWidth = 196.dp
 val ContentStart = 24.dp
 
@@ -460,6 +460,7 @@ fun Shelf(
     focusUrl: String? = null,
     onFocusConsumed: () -> Unit = {},
     cardWidth: Dp = CardWidth,
+    shortWidth: Dp = 150.dp,
 ) {
     Column {
         if (shorts) {
@@ -477,7 +478,7 @@ fun Shelf(
             ) {
                 items(videos, key = { it.url }) { v ->
                     if (shorts) {
-                        ShortCard(v, onClick = { onOpen(v) }, requestFocus = v.url == focusUrl, onFocusConsumed = onFocusConsumed)
+                        ShortCard(v, onClick = { onOpen(v) }, width = shortWidth, requestFocus = v.url == focusUrl, onFocusConsumed = onFocusConsumed)
                     } else {
                         VideoCard(v, onClick = { onOpen(v) }, width = cardWidth, requestFocus = v.url == focusUrl, onFocusConsumed = onFocusConsumed)
                     }
@@ -506,7 +507,7 @@ fun <T> GenericShelf(title: String, items: List<T>, key: (T) -> Any, content: @C
 
 /**
  * Grid inside a LazyColumn. Calls [onNearEnd] as the last rows come into view (infinite scroll).
- * Shorts use 6 narrow vertical columns; videos use 4.
+ * Share the available width equally, including empty slots in the last row.
  */
 fun LazyListScope.videoGrid(
     videos: List<Video>,
@@ -518,7 +519,7 @@ fun LazyListScope.videoGrid(
     loadingMore: Boolean = false,
     keyPrefix: String = "grid",
     columns: Int = if (shorts) 5 else 3,
-    cardWidth: Dp = if (shorts) 128.dp else GridCard,
+    cardWidth: Dp? = null,
     start: Dp = ContentStart,
     insertAfterRow: Map<Int, @Composable () -> Unit> = emptyMap(),
 ) {
@@ -530,15 +531,17 @@ fun LazyListScope.videoGrid(
     rows.forEachIndexed { i, chunk ->
         item("$keyPrefix$i") {
             if (onNearEnd != null && i >= rows.size - 2) LaunchedEffect(videos.size) { onNearEnd() }
-            Row(
-                Modifier.padding(start = start, end = 32.dp),
-                horizontalArrangement = Arrangement.spacedBy(if (shorts) 14.dp else 16.dp),
-            ) {
-                chunk.forEach { v ->
-                    if (shorts) {
-                        ShortCard(v, onClick = { onOpen(v) }, width = cardWidth, requestFocus = v.url == focusUrl, onFocusConsumed = onFocusConsumed)
-                    } else {
-                        VideoCard(v, onClick = { onOpen(v) }, width = cardWidth, requestFocus = v.url == focusUrl, onFocusConsumed = onFocusConsumed)
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().padding(start = start, end = 32.dp)) {
+                val spacing = if (shorts) 14.dp else 16.dp
+                val fitted = (maxWidth - spacing * (columns - 1)) / columns
+                val width = cardWidth?.coerceAtMost(fitted) ?: fitted
+                Row(horizontalArrangement = Arrangement.spacedBy(spacing)) {
+                    chunk.forEach { v ->
+                        if (shorts) {
+                            ShortCard(v, onClick = { onOpen(v) }, width = width, requestFocus = v.url == focusUrl, onFocusConsumed = onFocusConsumed)
+                        } else {
+                            VideoCard(v, onClick = { onOpen(v) }, width = width, requestFocus = v.url == focusUrl, onFocusConsumed = onFocusConsumed)
+                        }
                     }
                 }
             }
