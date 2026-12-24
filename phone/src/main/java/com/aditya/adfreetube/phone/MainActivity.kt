@@ -150,6 +150,7 @@ class MainActivity : ComponentActivity() {
         setContent { MeraTheme { Root() } }
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     override fun onStart() {
         super.onStart()
         // Keeps the background-play service bound while the app is open.

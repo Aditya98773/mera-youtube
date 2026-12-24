@@ -33,6 +33,11 @@ import kotlinx.coroutines.delay
 @Composable
 fun CastSettings() {
     var on by remember { mutableStateOf(Lounge.enabled) }
+    var delayed by remember { mutableStateOf(false) }
+    LaunchedEffect(on, Lounge.pairingCode) {
+        delayed = false
+        if (on && Lounge.pairingCode == null) { delay(15000); delayed = true }
+    }
     // Codes expire after ~5 minutes; refresh while this section is on screen.
     LaunchedEffect(on) {
         while (on) {
@@ -50,7 +55,10 @@ fun CastSettings() {
             Text("Cast from the YouTube app on your phone", color = BrandText, fontSize = 17.sp, fontWeight = FontWeight.Bold)
             if (on) {
                 Text("Link once: on your phone open YouTube → Settings → Watch on TV → Enter TV code, and type:", color = SubText, fontSize = 13.sp)
-                Text(Lounge.pairingCode ?: "Getting code…", color = BrandRed, fontSize = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                val code = Lounge.pairingCode
+                val valid = code?.filter(Char::isDigit)?.length == 12
+                Text(code ?: if (delayed) "Pairing unavailable. Try New code." else "Getting code…", color = BrandRed,
+                    fontSize = if (valid) 26.sp else 15.sp, fontWeight = FontWeight.Bold, letterSpacing = if (valid) 2.sp else 0.sp)
                 Text(
                     "After that, tap the Cast button in YouTube and choose \"Mera Youtube\".",
                     color = SubText, fontSize = 12.sp,

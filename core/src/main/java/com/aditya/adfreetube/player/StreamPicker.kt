@@ -70,7 +70,8 @@ object StreamPicker {
         return Choice(source, "Audio", 0, false)
     }
 
-    fun pick(context: Context, info: StreamInfo, maxHeight: Int = 1080, meta: androidx.media3.common.MediaMetadata? = null): Choice {
+    fun pick(context: Context, info: StreamInfo, maxHeight: Int = 1080, meta: androidx.media3.common.MediaMetadata? = null,
+        audioId: String? = null, preferredCodec: String = "Auto"): Choice {
         val isLive = info.streamType == StreamType.LIVE_STREAM ||
             info.streamType == StreamType.AUDIO_LIVE_STREAM
         if (isLive && !info.hlsUrl.isNullOrEmpty()) return hls(info.hlsUrl, meta)
@@ -82,11 +83,15 @@ object StreamPicker {
         val usable = info.videoOnlyStreams.filter {
             it.isUsable() && it.quality() > 0 && codecRank(it) >= 0 && !(portraitCap && it.height > it.width && it.height > 1088)
         }
+        val ceiling = if (maxHeight > 0) maxHeight else context.resources.displayMetrics.heightPixels.coerceAtLeast(720)
         val video = usable
-            .filter { it.quality() <= maxHeight }
+            .filter { it.quality() <= ceiling }
             .ifEmpty { usable.filter { it.quality() == usable.minOf { s -> s.quality() } } }
-            .maxWithOrNull(compareBy<VideoStream>({ it.quality() }, { codecRank(it) }, { it.fps }))
-        val audio = bestAudio(info.audioStreams)
+            .maxWithOrNull(compareBy<VideoStream>({ it.quality() }, {
+                val codec = it.codec.orEmpty().lowercase()
+                (preferredCodec == "H.264" && codec.startsWith("avc")) || (preferredCodec == "VP9" && codec.startsWith("vp"))
+            }, { codecRank(it) }, { it.fps }))
+        val audio = audioId?.let { id -> bestAudio(info.audioStreams.filter { it.audioTrackId == id }) } ?: bestAudio(info.audioStreams)
         val captions = captionTrack(info)
 
         if (video != null && audio != null) {

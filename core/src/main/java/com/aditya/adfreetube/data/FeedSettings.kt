@@ -96,6 +96,7 @@ object FeedSettings {
         activity++
     }
     fun viewed(v: Video, seconds: Long, duration: Long) {
+        if (History.pauseWatch) return
         if (seconds <= 0 || duration <= 0 || v.isLive) return
         val id = v.feedId
         if (seconds >= 60 || seconds >= duration * .3) {
@@ -108,6 +109,12 @@ object FeedSettings {
         } else return
         prefs.edit().putString("feedSkips", JSONObject(skips).toString()).apply()
     }
+    fun forgetSearch(q: String?) {
+        searches = searches.filter { q != null && it != q }
+        prefs.edit().putString("feedQueries", searches.joinToString("\n")).apply()
+        revision++
+    }
+    fun unblock(key: String) { if (key in blocked) blocked = toggle("feedBlocked", blocked, key) }
     fun reset() {
         prefs.edit().putLong("feedReset", System.currentTimeMillis()).remove("feedQueries").remove("feedHidden")
             .remove("feedBlocked").remove("feedDisliked").remove("feedSkips").apply()

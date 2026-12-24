@@ -111,6 +111,8 @@ fun MyPlaylistScreen(id: String) {
     val nav = LocalNav.current
     val playlist: MyPlaylist? = History.myPlaylists.firstOrNull { it.id == id }
     var confirmDelete by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf("") }
+    var description by remember(id) { mutableStateOf(History.playlistDescription(id)) }
     var focusUrl by remember { mutableStateOf(FocusMemory.take("my:$id")) }
     val playAll = remember { FocusRequester() }
     LaunchedEffect(Unit) { if (focusUrl == null) runCatching { playAll.requestFocus() } }
@@ -120,6 +122,11 @@ fun MyPlaylistScreen(id: String) {
         return
     }
     val videos = playlist.videos
+    when (editing) {
+        "order" -> OrderDialog(id) { editing = "" }
+        "name" -> TextEntryDialog("Rename playlist", playlist.name, { History.renamePlaylist(id, it); editing = "" }, { editing = "" })
+        "description" -> TextEntryDialog("Description", description, { History.describePlaylist(id, it); description = it; editing = "" }, { editing = "" })
+    }
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 28.dp, bottom = 300.dp),
@@ -128,6 +135,7 @@ fun MyPlaylistScreen(id: String) {
         item("header") {
             Column(Modifier.padding(start = ContentStart, end = 32.dp)) {
                 Text(playlist.name, fontSize = 26.sp, fontWeight = FontWeight.Bold, color = BrandText)
+                if (description.isNotBlank()) Text(description, color = SubText, fontSize = 14.sp)
                 Text("${videos.size} videos  •  Your playlist", fontSize = 13.sp, color = SubText, modifier = Modifier.padding(top = 4.dp, bottom = 14.dp))
                 Row(Modifier.focusRestorer(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Surface(
@@ -145,6 +153,11 @@ fun MyPlaylistScreen(id: String) {
                             Text("Play all", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         }
                     }
+                    if (videos.size > 1) Pill("Shuffle", false, { val mix = videos.shuffled(); nav.play(mix.first(), mix.drop(1)) })
+                    if (videos.size > 1) Pill("Repeat all", false, { nav.repeatList = videos; nav.play(videos.first(), videos.drop(1)) })
+                    if (videos.isNotEmpty()) Pill("Edit videos", false, { editing = "order" })
+                    Pill("Rename", false, { editing = "name" })
+                    Pill("Description", false, { editing = "description" })
                     Pill(if (confirmDelete) "Press again to delete" else "Delete playlist", confirmDelete, {
                         if (confirmDelete) History.deletePlaylist(id) else confirmDelete = true
                     })

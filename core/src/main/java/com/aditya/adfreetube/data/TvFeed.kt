@@ -14,9 +14,11 @@ import java.util.concurrent.ConcurrentHashMap
 
 /** Local cache of metadata only. No media URLs, session data or search terms. */
 class FeedDisk(root: File, profile: String, options: FeedOptions, resetAt: Long) {
+    private val guest = profile == Profiles.guest.prefsName
     private val folder = File(root, "feeds/${profile.filter { it.isLetterOrDigit() || it == '_' }}/${options.region}-${options.language}-$resetAt")
     private fun file(name: String) = File(folder, "${name.filter(Char::isLetter)}.json")
     suspend fun read(name: String) = withContext(Dispatchers.IO) {
+        if (guest) return@withContext emptyList<VideoRow>()
         runCatching {
             val arr = JSONArray(file(name).readText())
             List(arr.length()) { i -> arr.getJSONObject(i).let {
@@ -25,7 +27,7 @@ class FeedDisk(root: File, profile: String, options: FeedOptions, resetAt: Long)
         }.getOrDefault(emptyList())
     }
     suspend fun write(name: String, rows: List<VideoRow>) = withContext(Dispatchers.IO) {
-        if (rows.isEmpty()) return@withContext
+        if (rows.isEmpty() || guest) return@withContext
         runCatching {
             val arr = JSONArray()
             rows.take(20).forEach { r -> arr.put(JSONObject().put("name", r.title).put("shorts", r.shorts)

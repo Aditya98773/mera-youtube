@@ -174,18 +174,20 @@ class MainActivity : ComponentActivity() {
         return true
     }
 
-    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
-        if (event.keyCode == android.view.KeyEvent.KEYCODE_SEARCH || event.keyCode == android.view.KeyEvent.KEYCODE_VOICE_ASSIST) {
-            if (event.action == android.view.KeyEvent.ACTION_UP) startVoiceSearch()
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
+        if (keyCode == android.view.KeyEvent.KEYCODE_SEARCH || keyCode == android.view.KeyEvent.KEYCODE_VOICE_ASSIST) return true
+        val dpad = keyCode in android.view.KeyEvent.KEYCODE_DPAD_UP..android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
+            keyCode == android.view.KeyEvent.KEYCODE_ENTER
+        if (dpad && !anythingFocused) { recoverFocus(); return true }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: android.view.KeyEvent): Boolean {
+        if (keyCode == android.view.KeyEvent.KEYCODE_SEARCH || keyCode == android.view.KeyEvent.KEYCODE_VOICE_ASSIST) {
+            if (!event.isCanceled) startVoiceSearch()
             return true
         }
-        val dpad = event.keyCode in android.view.KeyEvent.KEYCODE_DPAD_UP..android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
-            event.keyCode == android.view.KeyEvent.KEYCODE_ENTER
-        if (dpad && !anythingFocused) {
-            if (event.action == android.view.KeyEvent.ACTION_DOWN) recoverFocus()
-            return true
-        }
-        return super.dispatchKeyEvent(event)
+        return super.onKeyUp(keyCode, event)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -205,7 +207,7 @@ class MainActivity : ComponentActivity() {
                         .onFocusChanged { anythingFocused = it.hasFocus }
                         .focusGroup()
                 ) {
-                    App(stack, opening, onRecover = { recoverFocus = it })
+                    com.aditya.adfreetube.ui.DisplayHost { App(stack, opening, onRecover = { recoverFocus = it }) }
                 }
             }
         }
@@ -247,7 +249,9 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun App(stack: MutableList<Screen>, opening: Int, onRecover: (() -> Unit) -> Unit) {
     val scope = rememberCoroutineScope()
+    val appearance = com.aditya.adfreetube.ui.LocalAppearance.current
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val host = androidx.compose.ui.platform.LocalContext.current as? MainActivity
     val options = FeedSettings.options
     val feed = remember(History.generation, options, FeedSettings.resetAt) { TvFeed(appContext.cacheDir, options) }
     val home = remember(feed) { HomeModel(scope, feed) }
@@ -260,6 +264,7 @@ private fun App(stack: MutableList<Screen>, opening: Int, onRecover: (() -> Unit
     val contentRequester = remember { FocusRequester() }
     var menuFor by remember { mutableStateOf<Video?>(null) }
     var playlistFor by remember { mutableStateOf<Video?>(null) }
+    var shareFor by remember { mutableStateOf<Video?>(null) }
     var voiceHelp by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
 
@@ -283,7 +288,10 @@ private fun App(stack: MutableList<Screen>, opening: Int, onRecover: (() -> Unit
 
     val nav = remember(History.generation) {
         Nav(
-            play = { v, queue -> push(Screen.Player(v, queue)) },
+            play = { v, queue ->
+                if (v.url in History.queue) History.setQueue(History.queue.items.filterNot { it.url == v.url })
+                push(Screen.Player(v, queue))
+            },
             shorts = { list, i -> push(Screen.Shorts(list, i)) },
             channel = { push(Screen.Channel(it)) },
             playlist = { push(Screen.Playlist(it)) },
@@ -292,7 +300,7 @@ private fun App(stack: MutableList<Screen>, opening: Int, onRecover: (() -> Unit
     }
 
     // Requests from outside the UI: voice results, Assistant, the phone page, casting, links.
-    LaunchedEffect(Unit) {
+    LaunchedEffect(search) {
         AppBus.events.collect { e ->
             when (e) {
                 is AppBus.Event.Search -> {
@@ -320,7 +328,7 @@ private fun App(stack: MutableList<Screen>, opening: Int, onRecover: (() -> Unit
         AnimatedContent(
             targetState = stack.last(),
             transitionSpec = {
-                fadeIn(tween(160)) togetherWith fadeOut(tween(90))
+                fadeIn(tween(if (appearance.animate) 160 else 0)) togetherWith fadeOut(tween(if (appearance.animate) 90 else 0))
             },
             contentKey = { s ->
                 when (s) {
@@ -341,7 +349,7 @@ private fun App(stack: MutableList<Screen>, opening: Int, onRecover: (() -> Unit
                     BackHandler(enabled = stack.size == 1 && (!railFocused || tab != Tab.Home)) {
                         if (!railFocused) runCatching { railRequester.requestFocus() } else tab = Tab.Home
                     }
-                    Row(Modifier.fillMaxSize().background(com.aditya.adfreetube.ui.Bg)) {
+                    Row(Modifier.fillMaxSize().background(com.aditya.adfreetube.ui.LocalTvBackground.current)) {
                         NavRail(
                             selected = if (tab == Tab.Liked) Tab.You else tab,
                             expanded = railFocused,
@@ -366,13 +374,13 @@ private fun App(stack: MutableList<Screen>, opening: Int, onRecover: (() -> Unit
                         AnimatedContent(
                             modifier = Modifier.fillMaxSize().focusRequester(contentRequester).focusRestorer().focusGroup(),
                             targetState = tab,
-                            transitionSpec = { fadeIn(tween(140)) togetherWith fadeOut(tween(80)) },
+                            transitionSpec = { fadeIn(tween(if (appearance.animate) 140 else 0)) togetherWith fadeOut(tween(if (appearance.animate) 80 else 0)) },
                             label = "tabs",
                         ) { t ->
                             when (t) {
-                                Tab.Home -> HomeScreen(home, onSearch = { tab = Tab.Search }, onVoice = { voiceHelp = true })
+                                Tab.Home -> HomeScreen(home, onSearch = { tab = Tab.Search }, onVoice = { host?.startVoiceSearch() ?: run { voiceHelp = true } })
                                 Tab.Explore -> ExploreScreen()
-                                Tab.Music, Tab.Live, Tab.Movies, Tab.Gaming, Tab.Podcasts -> ExploreScreen(t.name)
+                                Tab.Music, Tab.Live, Tab.Movies, Tab.Gaming, Tab.Podcasts, Tab.News, Tab.Sports -> ExploreScreen(t.name)
                                 Tab.Shorts -> ShortsTab(shorts, scope)
                                 Tab.Search -> SearchScreen(search)
                                 Tab.Subscriptions -> SubscriptionsScreen()
@@ -396,7 +404,7 @@ private fun App(stack: MutableList<Screen>, opening: Int, onRecover: (() -> Unit
                 is Screen.Channel -> key(screen.url) { ChannelScreen(screen.url) }
                 is Screen.Playlist -> key(screen.url) { PlaylistScreen(screen.url) }
                 is Screen.Player -> key(screen.video.url) {
-                    PlayerScreen(screen.video, screen.queue, startMs = screen.startMs, onExit = { if (stack.size > 1) stack.removeAt(stack.lastIndex) })
+                    PlayerScreen(screen.video, screen.queue, startMs = screen.startMs, onExit = { nav.repeatList = emptyList(); if (stack.size > 1) stack.removeAt(stack.lastIndex) })
                 }
                 is Screen.Shorts -> {
                     val feed = remember(screen) { if (screen.list === shorts.items) shorts else ShortsFeed(screen.list) }
@@ -410,7 +418,8 @@ private fun App(stack: MutableList<Screen>, opening: Int, onRecover: (() -> Unit
             }
         }
 
-        menuFor?.let { v -> VideoMenu(v, onDismiss = { menuFor = null }, nav = nav, onSaveToPlaylist = { menuFor = null; playlistFor = it }) }
+        menuFor?.let { v -> VideoMenu(v, onDismiss = { menuFor = null }, nav = nav, onSaveToPlaylist = { menuFor = null; playlistFor = it }, onShare = { menuFor = null; shareFor = v }) }
+        shareFor?.let { video -> com.aditya.adfreetube.ui.ShareVideo(video) { shareFor = null } }
         playlistFor?.let { v -> SaveToPlaylistDialog(v, onDismiss = { playlistFor = null }) }
         if (voiceHelp) {
             Dialog(onDismissRequest = { voiceHelp = false }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
@@ -437,7 +446,7 @@ private fun App(stack: MutableList<Screen>, opening: Int, onRecover: (() -> Unit
 
 /** Hold OK on a video: Play, Watch later, Go to channel, Remove from history — like YouTube's "⋮" menu. */
 @Composable
-private fun VideoMenu(v: Video, onDismiss: () -> Unit, nav: Nav, onSaveToPlaylist: (Video) -> Unit) {
+private fun VideoMenu(v: Video, onDismiss: () -> Unit, nav: Nav, onSaveToPlaylist: (Video) -> Unit, onShare: () -> Unit) {
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
     Dialog(onDismissRequest = onDismiss) {
@@ -461,6 +470,12 @@ private fun VideoMenu(v: Video, onDismiss: () -> Unit, nav: Nav, onSaveToPlaylis
                 }
             }
             MenuRow("Play", Modifier.focusRequester(first)) { onDismiss(); nav.open(v) }
+            if (!v.isShort) {
+                MenuRow("Play next") { History.enqueue(v, true); onDismiss() }
+                if (v.url in History.queue) MenuRow("Remove from queue") { History.setQueue(History.queue.items.filterNot { it.url == v.url }); onDismiss() }
+                else MenuRow("Add to queue") { History.enqueue(v); onDismiss() }
+            }
+            MenuRow("Share • QR code", onClick = onShare)
             val later = v.url in History.watchLater
             MenuRow(if (later) "Remove from Watch later" else "Save to Watch later") { History.watchLater.toggle(v); onDismiss() }
             val liked = v.url in History.liked
@@ -475,7 +490,7 @@ private fun VideoMenu(v: Video, onDismiss: () -> Unit, nav: Nav, onSaveToPlaylis
                 MenuRow("Go to channel") { onDismiss(); nav.channel(url) }
             }
             if (v.url in History.history) {
-                MenuRow("Remove from watch history") { History.history.remove(v.url); onDismiss() }
+                MenuRow("Remove from watch history") { History.removeWatched(v.url); onDismiss() }
             }
         }
     }

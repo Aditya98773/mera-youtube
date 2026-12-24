@@ -222,17 +222,17 @@ object YouTube {
         )
     }
 
-    suspend fun search(query: String): Paged<Video> = withContext(Work) {
+    suspend fun search(query: String, includeShorts: Boolean = false): Paged<Video> = withContext(Work) {
         val handler = service.searchQHFactory.fromQuery(query, listOf("videos"), "")
         val info = SearchInfo.getInfo(service, handler)
         val first = InfoItemsPage(info.relatedItems, info.nextPage, info.errors)
-        paged(first, { it.toVideos() }) { p -> SearchInfo.getMoreItems(service, handler, p) }
+        paged(first, { it.toVideos(keepShorts = includeShorts) }) { p -> SearchInfo.getMoreItems(service, handler, p) }
     }
 
     /** Videos + matching channels + playlists, like YouTube's mixed results. */
     suspend fun searchAll(query: String): SearchResults = withContext(Work) {
         coroutineScope {
-            val videos = async { search(query) }
+            val videos = async { search(query, includeShorts = com.aditya.adfreetube.AppInfo.isTv) }
             val channels = async {
                 runCatching {
                     SearchInfo.getInfo(service, service.searchQHFactory.fromQuery(query, listOf("channels"), ""))
@@ -390,7 +390,16 @@ object YouTube {
             .sortedByDescending { it.uploadedAt ?: 0L }
     }
 
-    private var shortsCache: Pair<Long, List<Video>>? = null
+    @Volatile private var shortsCache: Triple<Int, Long, List<Video>>? = null
+
+    fun trimCaches() {
+        channelCache.clear()
+        tabCache.clear()
+        synchronized(streamCache) { streamCache.entries.removeAll { it.value.info.isCompleted } }
+        shortsCache = null
+        feedCache = null
+        Recommender.invalidate()
+    }
 
     /**
      * Shorts mixed from the Shorts tabs of your subscriptions, channels you watched, and a few popular channels.
@@ -409,7 +418,8 @@ object YouTube {
     }
 
     suspend fun shortsFeed(refresh: Boolean = false): List<Video> = withContext(Work) {
-        if (!refresh) shortsCache?.let { (at, list) -> if (System.currentTimeMillis() - at < 15 * 60_000) return@withContext list }
+        val profile = History.generation
+        if (!refresh) shortsCache?.let { (gen, at, list) -> if (gen == profile && System.currentTimeMillis() - at < 15 * 60_000) return@withContext list }
         val channels = shortsChannels().take(6)
         val gate = Semaphore(3)
         val perChannel = coroutineScope {
@@ -431,7 +441,7 @@ object YouTube {
         for (i in 0 until max) perChannel.forEach { list -> list.getOrNull(i)?.let { mixed += it } }
         mixed.distinctBy { it.url }.chunked(6).flatMap { it.shuffled() }
             .map { it.copy(isShort = true) }
-            .also { if (it.isNotEmpty()) shortsCache = System.currentTimeMillis() to it }
+            .also { if (it.isNotEmpty()) shortsCache = Triple(profile, System.currentTimeMillis(), it) }
     }
 
     private fun prettyKioskName(id: String) =

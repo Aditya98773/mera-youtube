@@ -48,9 +48,17 @@ fun PageTitle(text: String) {
 @Composable
 fun YouScreen(onOpenTab: (Tab) -> Unit) {
     val nav = LocalNav.current
+    var editQueue by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    if (editQueue) OrderDialog(null, onDismiss = { editQueue = false })
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 28.dp),
         verticalArrangement = Arrangement.spacedBy(24.dp)) {
         item { PageTitle("You  •  ${com.aditya.adfreetube.data.Profiles.current.name}") }
+        if (History.queue.items.isNotEmpty()) item {
+            Row(Modifier.padding(start = ContentStart), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Pill("Play queue (${History.queue.items.size})", false, { History.queue.items.firstOrNull()?.let { nav.play(it, emptyList()) } })
+                Pill("Manage queue", false, { editQueue = true })
+            }
+        }
         item {
             LazyRow(contentPadding = PaddingValues(horizontal = ContentStart), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(listOf(Tab.Liked, Tab.History, Tab.WatchLater, Tab.Playlists, Tab.Settings)) { tab ->
@@ -58,7 +66,9 @@ fun YouScreen(onOpenTab: (Tab) -> Unit) {
                 }
             }
         }
-        listOf("Liked videos" to History.liked, "Watch later" to History.watchLater, "Recently watched" to History.history).forEach { (title, data) ->
+        val unfinished = History.watched().filter { !it.isShort && (History.progress[it.url] ?: 0f) in .01f.. .95f }
+        if (unfinished.isNotEmpty()) item { Shelf("Continue watching", unfinished, { nav.open(it, unfinished) }) }
+        listOf("Up next" to History.queue, "Liked videos" to History.liked, "Watch later" to History.watchLater, "Recently watched" to History.history).forEach { (title, data) ->
             val videos = data.items.toList()
             if (videos.isNotEmpty()) item(title) { Shelf(title, videos, { nav.open(it, videos) }) }
         }

@@ -13,6 +13,13 @@ import org.schabi.newpipe.extractor.localization.ContentCountry
 import org.schabi.newpipe.extractor.localization.Localization
 
 class App : Application(), ImageLoaderFactory {
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            com.aditya.adfreetube.data.YouTube.trimCaches()
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         AppInfo.versionCode = BuildConfig.VERSION_CODE

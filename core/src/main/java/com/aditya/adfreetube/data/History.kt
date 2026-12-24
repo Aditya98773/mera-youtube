@@ -134,6 +134,41 @@ object History {
     val history = VideoList("watched", 300)
     val watchLater = VideoList("watch_later")
     val liked = VideoList("liked")
+    val queue = VideoList("play_queue", 200)
+    val guest get() = currentPrefsName == Profiles.guest.prefsName
+    var pauseWatch: Boolean
+        get() = guest || prefs.getBoolean("pause_watch", false)
+        set(value) = prefs.edit().putBoolean("pause_watch", value).apply()
+    var pauseSearch: Boolean
+        get() = guest || prefs.getBoolean("pause_search", false)
+        set(value) = prefs.edit().putBoolean("pause_search", value).apply()
+    var resume: Boolean
+        get() = prefs.getBoolean("resume", true)
+        set(value) = prefs.edit().putBoolean("resume", value).apply()
+    var seekSeconds: Int
+        get() = prefs.getInt("seek_seconds", 10)
+        set(value) = prefs.edit().putInt("seek_seconds", value).apply()
+    var defaultSpeed: Float
+        get() = prefs.getFloat("speed", 1f)
+        set(value) = prefs.edit().putFloat("speed", value).apply()
+    var audioLanguage: String
+        get() = prefs.getString("audio_language", "Original")!!
+        set(value) = prefs.edit().putString("audio_language", value).apply()
+    var codec: String
+        get() = prefs.getString("codec", "Auto")!!
+        set(value) = prefs.edit().putString("codec", value).apply()
+
+    fun enqueue(v: Video, next: Boolean = false) {
+        val remaining = queue.items.filterNot { it.feedId == v.feedId }
+        setQueue(if (next) listOf(v) + remaining else remaining + v)
+    }
+
+    fun setQueue(videos: List<Video>) {
+        val snapshot = videos.distinctBy { it.feedId }.take(200)
+        queue.items.clear()
+        queue.items.addAll(snapshot)
+        prefs.edit().putString("play_queue", videosToJson(snapshot).toString()).apply()
+    }
 
     /** url -> watched fraction 0..1, observable by Compose for the red progress bars. */
     val progress = mutableStateMapOf<String, Float>()
@@ -167,6 +202,7 @@ object History {
         history.load(prefs)
         watchLater.load(prefs)
         liked.load(prefs)
+        queue.load(prefs)
         val pos = JSONObject(prefs.getString("positions", "{}")!!)
         pos.keys().forEach { k ->
             val o = pos.getJSONObject(k)
@@ -200,19 +236,28 @@ object History {
 
     fun watched(): List<Video> = history.items.toList()
 
-    fun addWatched(v: Video) = history.addFirst(v)
+    fun addWatched(v: Video) { if (!pauseWatch) history.addFirst(v) }
 
     fun clearHistory() {
         history.clear()
-        prefs.edit().remove("positions").remove("searches").apply()
+        prefs.edit().remove("positions").apply()
         progress.clear()
         if (com.aditya.adfreetube.AppInfo.isTv) FeedSettings.reset()
+        else prefs.edit().remove("searches").apply()
+    }
+
+    fun removeWatched(url: String) {
+        history.remove(url)
+        progress.remove(url)
+        val positions = JSONObject(prefs.getString("positions", "{}")!!)
+        positions.remove(url)
+        prefs.edit().putString("positions", positions.toString()).apply()
     }
 
     // ---- Resume positions ----
 
     fun savePosition(url: String, posMs: Long, durMs: Long) {
-        if (durMs <= 0) return
+        if (durMs <= 0 || pauseWatch) return
         val all = JSONObject(prefs.getString("positions", "{}")!!)
         all.put(url, JSONObject().put("p", posMs).put("d", durMs).put("u", System.currentTimeMillis()))
         while (all.length() > 300) all.remove(all.keys().next())
@@ -221,6 +266,7 @@ object History {
     }
 
     fun resumePosition(url: String): Long {
+        if (!resume || pauseWatch) return 0
         val o = JSONObject(prefs.getString("positions", "{}")!!).optJSONObject(url) ?: return 0
         val p = o.optLong("p")
         val d = o.optLong("d")
@@ -311,6 +357,7 @@ object History {
     fun removeFromPlaylist(id: String, url: String) = updatePlaylist(id) { list -> list.filterNot { it.url == url } }
 
     fun deletePlaylist(id: String) {
+        prefs.edit().remove("description_$id").apply()
         myPlaylists.removeAll { it.id == id }
         Tombstones.add(prefs, "my_playlists", id)
         saveMyPlaylists()
@@ -321,6 +368,19 @@ object History {
         if (i < 0) return
         myPlaylists[i] = myPlaylists[i].copy(videos = change(myPlaylists[i].videos), modifiedAt = System.currentTimeMillis())
         saveMyPlaylists()
+    }
+
+    fun renamePlaylist(id: String, name: String) {
+        val index = myPlaylists.indexOfFirst { it.id == id }
+        if (index < 0 || name.isBlank()) return
+        myPlaylists[index] = myPlaylists[index].copy(name = name.trim().take(80), modifiedAt = System.currentTimeMillis())
+        saveMyPlaylists()
+    }
+
+    fun playlistDescription(id: String) = prefs.getString("description_$id", "").orEmpty()
+    fun describePlaylist(id: String, text: String) = prefs.edit().putString("description_$id", text).apply()
+    fun moveVideo(id: String, from: Int, to: Int) = updatePlaylist(id) { list ->
+        list.toMutableList().apply { if (from in indices && to in indices) add(to, removeAt(from)) }
     }
 
     private fun saveMyPlaylists() {
@@ -335,9 +395,15 @@ object History {
         prefs.getString("searches", "")!!.split('\n').filter { it.isNotBlank() }
 
     fun addSearch(q: String) {
+        if (pauseSearch) return
         if (com.aditya.adfreetube.AppInfo.isTv) FeedSettings.search(q)
         val list = (listOf(q) + recentSearches().filterNot { it.equals(q, true) }).take(10)
         prefs.edit().putString("searches", list.joinToString("\n")).apply()
+    }
+
+    fun clearSearch(q: String? = null) {
+        prefs.edit().putString("searches", recentSearches().filter { q != null && it != q }.joinToString("\n")).apply()
+        if (com.aditya.adfreetube.AppInfo.isTv) FeedSettings.forgetSearch(q)
     }
 
     // ---- Settings ----

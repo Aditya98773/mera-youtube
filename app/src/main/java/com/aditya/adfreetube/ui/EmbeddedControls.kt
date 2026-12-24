@@ -108,6 +108,11 @@ internal class EmbeddedControls(
 
     @Composable
     private fun Playback() {
+        val seek = History.seekSeconds
+        var discussion by remember { mutableStateOf(false) }
+        var save by remember { mutableStateOf(false) }
+        if (video != null && discussion) Discussion(video.url) { discussion = false }
+        if (video != null && save) SaveToPlaylistDialog(video, onDismiss = { save = false })
         val play = remember { FocusRequester() }
         var playing by remember { mutableStateOf(true) }
         var position by remember { mutableLongStateOf(0) }
@@ -146,9 +151,9 @@ internal class EmbeddedControls(
                         video?.channelUrl?.takeIf { it.isNotBlank() }?.let { SubscribeButton(Channel(it, video.channel, video.avatar)) }
                     }
                     Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CtrlButton(YtIcons.FastRewind, { command("p.seekTo(Math.max(0,p.getCurrentTime()-10),true)") })
+                        CtrlButton(YtIcons.FastRewind, { command("p.seekTo(Math.max(0,p.getCurrentTime()-$seek),true)") })
                         CtrlButton(if (playing) YtIcons.Pause else Icons.Default.PlayArrow, toggle, modifier = Modifier.focusRequester(play))
-                        CtrlButton(YtIcons.FastForward, { command("p.seekTo(p.getCurrentTime()+10,true)") })
+                        CtrlButton(YtIcons.FastForward, { command("p.seekTo(p.getCurrentTime()+$seek,true)") })
                     }
                     Row(Modifier.align(Alignment.CenterEnd), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (choices.isNotEmpty()) CtrlButton(YtIcons.SkipNext, { pick(choices.first()) })
@@ -156,6 +161,8 @@ internal class EmbeddedControls(
                             CtrlButton(YtIcons.ThumbUp, { FeedSettings.like(video) }, active = video.url in History.liked)
                             CtrlButton(YtIcons.ThumbDown, { FeedSettings.dislike(video) }, active = video.feedId in FeedSettings.disliked)
                             CtrlButton(YtIcons.WatchLater, { History.watchLater.toggle(video) }, active = video.url in History.watchLater)
+                            CtrlButton(YtIcons.Comment, { removeCallbacks(hide); discussion = true })
+                            CtrlButton(YtIcons.PlaylistAdd, { removeCallbacks(hide); save = true })
                         }
                         CtrlButton(Icons.Default.Settings, { open(Page.Settings) })
                     }
@@ -167,6 +174,7 @@ internal class EmbeddedControls(
 
     @Composable
     private fun Settings() {
+        var autoplay by remember { mutableStateOf(History.autoplay) }
         val first = remember { FocusRequester() }
         var speeds by remember { mutableStateOf(listOf<Double>()) }
         var rate by remember { mutableStateOf(1.0) }
@@ -197,6 +205,7 @@ internal class EmbeddedControls(
                     MenuItem(if (muted) "Unmute" else "Mute", muted, {
                         command(if (muted) "p.unMute()" else "p.mute()"); muted = !muted
                     })
+                    MenuItem("Autoplay", autoplay, { autoplay = !autoplay; History.autoplay = autoplay })
                     MenuItem("Restart video", false, { command("p.seekTo(0,true);p.playVideo()"); open(Page.Hidden) })
                     MenuItem("Close", false, { open(Page.Hidden) })
                 }

@@ -85,9 +85,11 @@ class Nav(
     // Browsing neighbours are suggestions, not an autoplay queue.
     var browsingRow: List<Video> = emptyList()
         private set
+    var repeatList: List<Video> = emptyList()
 
     /** Opens a video from a list: Shorts open the vertical Shorts player, everything else the normal player. */
     fun open(video: Video, context: List<Video> = emptyList()) {
+        repeatList = emptyList()
         if (video.isShort) {
             val list = context.filter { it.isShort }.ifEmpty { listOf(video) }
             shorts(list, list.indexOfFirst { it.url == video.url }.coerceAtLeast(0))
@@ -300,7 +302,7 @@ fun HomeScreen(model: HomeModel, onSearch: () -> Unit, onVoice: () -> Unit) {
         CompositionLocalProvider(LocalFocusedVideo provides { v: Video -> focused = v }) {
             BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
             // Follow the animated rail width, including intermediate frames during expansion.
-            val available = maxWidth - ContentStart
+            val available = (maxWidth - ContentStart) * (LocalAppearance.current.thumbnail / 100f)
             LazyColumn(
                 state = model.list,
                 modifier = Modifier.fillMaxSize(),

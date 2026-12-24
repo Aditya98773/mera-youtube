@@ -156,7 +156,16 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
     var botCheck by remember(url) { mutableStateOf(YouTube.botCheckActive) }
     var quality by remember { mutableStateOf("") }
     var height by remember { mutableIntStateOf(History.preferredQuality) }
-    var speed by remember { mutableFloatStateOf(1f) }
+    var speed by remember { mutableFloatStateOf(History.defaultSpeed) }
+    val stepMs = History.seekSeconds * 1000L
+    var loop by remember { mutableStateOf(false) }
+    var autoplay by remember { mutableStateOf(History.autoplay) }
+    var audioId by remember { mutableStateOf<String?>(null) }
+    var comments by remember { mutableStateOf(false) }
+    var queueEditor by remember { mutableStateOf(false) }
+    var buffering by remember { mutableStateOf(false) }
+    var attempt by remember { mutableIntStateOf(0) }
+    val previous = remember(url) { History.watched().firstOrNull { it.url != url && !it.isShort } }
     var hasCaptions by remember { mutableStateOf(false) }
     var captionsOn by remember { mutableStateOf(History.captions) }
     var segments by remember { mutableStateOf<List<SponsorBlock.Segment>>(emptyList()) }
@@ -188,8 +197,13 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
     }
     val frames = remember(info) { info?.let { previewFrameset(it) } }
     fun chapterAt(ms: Long) = chapters.lastOrNull { it.startMs <= ms }?.title
-    val upNext = remember(info) { queue.ifEmpty { info?.relatedItems?.toVideos().orEmpty() } }
-    val fromQueue = queue.isNotEmpty()
+    val manual = History.queue.items.toList().filterNot { it.url == url }
+    val playlistTail = queue.ifEmpty { if (nav.repeatList.lastOrNull()?.url == url) nav.repeatList else emptyList() }
+    val fromQueue = manual.isNotEmpty() || playlistTail.isNotEmpty()
+    val upNext = remember(info, manual, FeedSettings.revision) {
+        val related = info?.relatedItems?.toVideos().orEmpty().filter(FeedSettings::allowed)
+        (manual + playlistTail + related).filterNot { it.feedId == video.feedId }.distinctBy { it.feedId }
+    }
     val suggestions = remember(url, upNext, FeedSettings.revision) {
         val profile = FeedSettings.snapshot()
         val row = nav.browsingRow
@@ -200,7 +214,7 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
     }
 
     fun playNext(v: Video) {
-        nav.play(v, if (fromQueue) queue.dropWhile { it.url != v.url }.drop(1) else emptyList())
+        nav.play(v, if (manual.any { it.url == v.url }) playlistTail else playlistTail.dropWhile { it.url != v.url }.drop(1))
     }
 
     fun applyCaptions() {
@@ -210,23 +224,28 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
     }
 
     fun load(si: StreamInfo, startMs: Long) {
-        runCatching { (if (audioOnly) StreamPicker.pickAudioOnly(si) else null) ?: StreamPicker.pick(context, si, height) }
+        runCatching { (if (audioOnly) StreamPicker.pickAudioOnly(si) else null) ?: StreamPicker.pick(context, si, height,
+            audioId = audioId, preferredCodec = History.codec) }
             .onSuccess { choice ->
                 quality = choice.label
                 hasCaptions = choice.hasCaptions
                 applyCaptions()
                 player.setMediaSource(choice.source, startMs)
+                player.setPlaybackSpeed(speed)
                 player.prepare()
                 error = null
             }
             .onFailure { error = it.message }
     }
 
-    LaunchedEffect(url) {
+    LaunchedEffect(url, attempt) {
         if (botCheck) return@LaunchedEffect
-        runCatching { YouTube.stream(url) }
+        error = null
+        retries = 0
+        runCatching { kotlinx.coroutines.withTimeout(30000) { YouTube.stream(url, forceFresh = attempt > 0) } }
             .onSuccess { si ->
                 info = si
+                audioId = si.audioStreams.firstOrNull { it.audioLocale?.language == History.audioLanguage }?.audioTrackId
                 com.aditya.adfreetube.remote.TvLink.nowPlaying = com.aditya.adfreetube.remote.TvLink.NowPlaying(
                     si.id, si.name, si.uploaderName.orEmpty(), si.thumbnails.best(),
                 )
@@ -247,15 +266,11 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
                     botCheck = true
                     return@onFailure
                 }
-                if (isBlockedByYouTube(it)) {
+                if (isBlockedByYouTube(it) && it.message.orEmpty().contains("kids", ignoreCase = true)) {
                     blocked = true
                     return@onFailure
                 }
-                error = if (it is ReCaptchaException) {
-                    "YouTube is temporarily blocking requests from your network. Try again later."
-                } else {
-                    it.message ?: it.toString()
-                }
+                error = playbackMessage(it)
             }
     }
 
@@ -299,8 +314,8 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
 
     // Autoplay the next video.
     var countdown by remember { mutableIntStateOf(0) }
-    LaunchedEffect(ended, autoplayCancelled, upNext) {
-        if (!ended || autoplayCancelled || !(History.autoplay || fromQueue) || upNext.isEmpty()) {
+    LaunchedEffect(ended, autoplayCancelled, upNext, autoplay) {
+        if (!ended || autoplayCancelled || !(autoplay || fromQueue) || upNext.isEmpty()) {
             countdown = 0
             return@LaunchedEffect
         }
@@ -346,6 +361,7 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
             override fun onRenderedFirstFrame() { firstFrame = true }
 
             override fun onPlaybackStateChanged(state: Int) {
+                buffering = state == Player.STATE_BUFFERING
                 ended = state == Player.STATE_ENDED
                 if (ended) {
                     controls = true
@@ -359,7 +375,7 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
                 if (e.errorCode in 4001..4005 && retries < 3) {
                     retries++
                     val si = info ?: return
-                    val lower = StreamPicker.qualities(si).firstOrNull { it < height }
+                    val lower = StreamPicker.qualities(si).firstOrNull { it < (if (height == 0) context.resources.displayMetrics.heightPixels else height) }
                     if (lower != null) {
                         height = lower
                         toast = "Switched to ${lower}p"
@@ -417,7 +433,7 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
             if (video.title.isNotBlank()) video else History.watched().firstOrNull { it.url == url } ?: video
         }
         EmbeddedPlayer(url, resume,
-            video = details, choices = suggestions, onPick = ::playNext, onExit = onExit)
+            video = details, choices = suggestions, onPick = ::playNext, onExit = onExit, queued = fromQueue)
         return
     }
 
@@ -440,14 +456,15 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
                     Key.MediaPlayPause -> { togglePlay(); controls = true; true }
                     Key.MediaPlay -> { player.play(); true }
                     Key.MediaPause -> { player.pause(); controls = true; true }
-                    Key.MediaFastForward -> { seekBy(10_000); controls = true; true }
-                    Key.MediaRewind -> { seekBy(-10_000); controls = true; true }
+                    Key.MediaFastForward -> { seekBy(stepMs); controls = true; true }
+                    Key.MediaRewind -> { seekBy(-stepMs); controls = true; true }
+                    Key.MediaPrevious -> { previous?.let(::playNext) ?: player.seekTo(0); true }
                     Key.MediaNext -> { upNext.firstOrNull()?.let(::playNext); true }
                     else -> if (!controls && info != null && panel == Panel.None) {
                         when (e.key) {
                             Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { controls = true; true }
-                            Key.DirectionLeft -> { seekBy(-10_000); controls = true; true }
-                            Key.DirectionRight -> { seekBy(10_000); controls = true; true }
+                            Key.DirectionLeft -> { seekBy(-stepMs); controls = true; true }
+                            Key.DirectionRight -> { seekBy(stepMs); controls = true; true }
                             Key.DirectionUp, Key.DirectionDown -> { controls = true; true }
                             else -> false
                         }
@@ -560,9 +577,9 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
                         }
                         CtrlButton(Icons.Default.Info, onClick = { panel = Panel.Info })
                         Spacer(Modifier.weight(1f))
-                        CtrlButton(YtIcons.FastRewind, onClick = { seekBy(-10_000) })
+                        CtrlButton(YtIcons.FastRewind, onClick = { seekBy(-stepMs) })
                         CtrlButton(if (playing) YtIcons.Pause else Icons.Default.PlayArrow, onClick = ::togglePlay, modifier = Modifier.focusRequester(seekFocus))
-                        CtrlButton(YtIcons.FastForward, onClick = { seekBy(10_000) })
+                        CtrlButton(YtIcons.FastForward, onClick = { seekBy(stepMs) })
                         if (upNext.isNotEmpty()) CtrlButton(YtIcons.SkipNext, onClick = { playNext(upNext.first()) })
                         Spacer(Modifier.weight(1f))
                         if (hasCaptions) {
@@ -577,7 +594,6 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
                         val liked = url in History.liked
                         CtrlButton(
                             Icons.Default.ThumbUp,
-                            label = si.likeCount.takeIf { it >= 0 }?.let { formatCount(it) },
                             active = liked,
                             onClick = { FeedSettings.like(current); toast = if (!liked) "Added to Liked videos" else "Removed from Liked videos" },
                         )
@@ -597,6 +613,7 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
                             })
                         }
                         CtrlButton(YtIcons.PlaylistAdd, onClick = { savingToPlaylist = true })
+                        CtrlButton(YtIcons.Comment, onClick = { comments = true })
                         CtrlButton(Icons.Default.Settings, onClick = { panel = Panel.Settings })
                     }
 
@@ -615,6 +632,21 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
                 qualities = StreamPicker.qualities(si),
                 currentHeight = height,
                 speed = speed,
+                extra = {
+                    if (previous != null) MenuItem("Previous video", false, { playNext(previous) })
+                    MenuItem("Autoplay", autoplay, { autoplay = !autoplay; History.autoplay = autoplay })
+                    if (!isLiveStream(si)) MenuItem("Loop this video", loop, {
+                        loop = !loop
+                        player.repeatMode = if (loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                    })
+                    if (manual.isNotEmpty()) MenuItem("Queue (${manual.size})", false, { queueEditor = true })
+                    val tracks = si.audioStreams.filter { !it.audioTrackId.isNullOrBlank() && !it.audioTrackName.isNullOrBlank() }.distinctBy { it.audioTrackId }
+                    if (tracks.size > 1 && !audioOnly && !isLiveStream(si)) tracks.forEach { track ->
+                        MenuItem("Audio: ${track.audioTrackName}", audioId == track.audioTrackId, {
+                            audioId = track.audioTrackId; load(si, player.currentPosition); panel = Panel.None
+                        })
+                    }
+                },
                 onQuality = { h ->
                     panel = Panel.None
                     if (h != height) { height = h; load(si, player.currentPosition) }
@@ -684,7 +716,22 @@ fun PlayerScreen(video: Video, queue: List<Video>, startMs: Long = 0, onExit: ()
             )
         }
 
-        error?.let { CenterMessage("⚠ $it\n\nPress Back to return") }
+        if (firstFrame && buffering && error == null) Spinner(Modifier.fillMaxSize())
+        if (comments) Discussion(url) { comments = false }
+        if (queueEditor) OrderDialog(null) { queueEditor = false }
+        error?.let { message ->
+            val retry = remember { FocusRequester() }
+            LaunchedEffect(message) { retry.requestFocus() }
+            Column(Modifier.fillMaxSize().background(Color.Black), horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center) {
+                Text(message, color = Color.White, modifier = Modifier.padding(24.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Pill("Retry", false, { attempt++ }, Modifier.focusRequester(retry))
+                    Pill("Open in YouTube", false, { openInYouTubeApp(context, url) })
+                    Pill("Back", false, onExit)
+                }
+            }
+        }
 
         if (blocked) BlockedVideoPanel(url, video.title, video.thumbnail, onBack = onExit)
     }
@@ -729,7 +776,7 @@ internal fun SeekBar(
                 val step = when {
                     e.nativeKeyEvent.repeatCount > 20 -> 60_000L
                     e.nativeKeyEvent.repeatCount > 6 -> 30_000L
-                    else -> 10_000L
+                    else -> History.seekSeconds * 1000L
                 }
                 when (e.key.nativeKeyCode) {
                     android.view.KeyEvent.KEYCODE_DPAD_LEFT -> { onScrub(((scrub ?: position) - step).coerceIn(0, duration)); true }
@@ -887,11 +934,12 @@ private fun SettingsPanel(
     qualities: List<Int>,
     currentHeight: Int,
     speed: Float,
+    extra: @Composable () -> Unit,
     onQuality: (Int) -> Unit,
     onSpeed: (Float) -> Unit,
 ) {
     val first = remember { FocusRequester() }
-    val selected = qualities.firstOrNull { it <= currentHeight } ?: qualities.lastOrNull()
+    val selected = if (currentHeight == 0) 0 else qualities.firstOrNull { it <= currentHeight } ?: qualities.lastOrNull()
     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
     Column(
         Modifier
@@ -903,7 +951,9 @@ private fun SettingsPanel(
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text("Settings", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.padding(8.dp))
+        extra()
         Text("Quality", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.padding(8.dp))
+        if (qualities.isNotEmpty()) MenuItem("Auto • screen size", selected == 0, { onQuality(0) }, if (selected == 0) Modifier.focusRequester(first) else Modifier)
         qualities.forEach { h ->
             MenuItem(
                 "${h}p" + if (h >= 2160) " 4K" else if (h >= 720) " HD" else "",
@@ -914,7 +964,7 @@ private fun SettingsPanel(
         Text("Playback speed", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.padding(start = 8.dp, top = 16.dp, bottom = 8.dp))
         listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { s ->
             MenuItem(if (s == 1f) "Normal" else "${s}x", s == speed, { onSpeed(s) },
-                if (selected == null && s == speed) Modifier.focusRequester(first) else Modifier)
+                if (qualities.isEmpty() && s == speed) Modifier.focusRequester(first) else Modifier)
         }
     }
 }
@@ -944,11 +994,12 @@ private fun InfoPanel(si: StreamInfo) {
             .padding(24.dp),
     ) {
         Text(si.name, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
+        Text(si.uploaderName.orEmpty(), fontSize = 14.sp, color = SubText)
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
             Stat(formatCount(si.likeCount).ifEmpty { "—" }, "Likes")
             Stat(formatCount(si.viewCount).ifEmpty { "—" }, "Views")
-            Stat(runCatching { si.uploadDate?.let { timeAgo(it.instant.toEpochMilli()) } }.getOrNull() ?: si.textualUploadDate.orEmpty(), "Uploaded")
+            Stat(runCatching { si.uploadDate?.instant?.atZone(java.time.ZoneId.systemDefault())?.toLocalDate()?.toString() }.getOrNull() ?: si.textualUploadDate.orEmpty(), "Uploaded")
         }
         Spacer(Modifier.height(16.dp))
         val desc = runCatching { si.description?.content() }.getOrNull().orEmpty()

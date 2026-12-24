@@ -78,13 +78,17 @@ fun ProfilePicker(onPicked: () -> Unit) {
             Profiles.all.forEach { p ->
                 ProfileTile(
                     label = p.name,
-                    modifier = if (p.id == Profiles.current.id) Modifier.focusRequester(first) else Modifier,
+                    modifier = if (p.id == Profiles.current.id || (Profiles.current == Profiles.guest && p == Profiles.all.first())) Modifier.focusRequester(first) else Modifier,
                     onClick = {
                         if (p.id != Profiles.current.id) Profiles.select(context, p)
                         onPicked()
                     },
                 ) { ProfileAvatar(p, 96.dp) }
             }
+            ProfileTile("Guest", onClick = {
+                Profiles.select(context, Profiles.guest)
+                onPicked()
+            }) { ProfileAvatar(Profiles.guest, 96.dp) }
             if (Profiles.all.size < 6) {
                 ProfileTile("Add profile", onClick = { adding = true }) {
                     Box(Modifier.size(96.dp).background(Chip, CircleShape), contentAlignment = Alignment.Center) {

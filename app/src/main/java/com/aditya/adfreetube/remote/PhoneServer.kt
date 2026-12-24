@@ -24,6 +24,8 @@ class PhoneServer private constructor(private val context: android.content.Conte
 
     override fun serve(session: IHTTPSession): Response = try {
         when {
+            History.guest && (session.uri.startsWith("/api/") || session.uri == "/import") ->
+                newFixedLengthResponse(Response.Status.FORBIDDEN, MIME_PLAINTEXT, "Account sync is unavailable in Guest mode")
             session.uri.startsWith("/api/") -> api(session)
             session.method == Method.GET && session.uri == "/" -> html(page())
             session.method == Method.POST && session.uri == "/play" -> {
@@ -207,6 +209,7 @@ $note
         fun start(context: android.content.Context) {
             if (instance != null) return
             instance = runCatching { PhoneServer(context.applicationContext).also { it.start(SOCKET_READ_TIMEOUT, true) } }.getOrNull()
+            if (instance == null) return
             // Announce the TV on the Wi-Fi so the phone app finds it without any code.
             runCatching {
                 val info = android.net.nsd.NsdServiceInfo().apply {
@@ -220,7 +223,7 @@ $note
                     override fun onServiceUnregistered(i: android.net.nsd.NsdServiceInfo) {}
                     override fun onUnregistrationFailed(i: android.net.nsd.NsdServiceInfo, code: Int) {}
                 }
-                nsd = context.getSystemService(android.content.Context.NSD_SERVICE) as android.net.nsd.NsdManager
+                nsd = context.applicationContext.getSystemService(android.content.Context.NSD_SERVICE) as android.net.nsd.NsdManager
                 nsd?.registerService(info, android.net.nsd.NsdManager.PROTOCOL_DNS_SD, listener)
                 nsdListener = listener
             }
@@ -231,10 +234,12 @@ $note
             instance = null
             runCatching { nsdListener?.let { nsd?.unregisterService(it) } }
             nsdListener = null
+            nsd = null
         }
 
         /** e.g. http://192.168.1.36:8765, or null when the TV isn't on a network. */
         fun address(): String? {
+            if (instance == null) return null
             val ip = runCatching {
                 NetworkInterface.getNetworkInterfaces().toList()
                     .filter { it.isUp && !it.isLoopback }

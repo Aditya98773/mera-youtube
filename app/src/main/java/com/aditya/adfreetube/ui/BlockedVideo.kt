@@ -40,6 +40,21 @@ import com.aditya.adfreetube.player.ExternalYouTube
 import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
 import org.schabi.newpipe.extractor.exceptions.PrivateContentException
 
+internal fun playbackMessage(e: Throwable): String {
+    val reason = "${e.javaClass.simpleName} ${e.message}".lowercase()
+    return when {
+        e is PrivateContentException || "private" in reason -> "This video is private."
+        "age-restricted" in reason || "agerestricted" in reason || "confirm your age" in reason -> "This video requires age verification in YouTube."
+        "country" in reason || "region" in reason || "geographic" in reason -> "This video is unavailable in your region."
+        "recaptcha" in reason || "429" in reason || "quota" in reason -> "YouTube has limited requests. Try again later."
+        "sign in" in reason || "login" in reason -> "Sign-in is required in YouTube."
+        "timeout" in reason || e is java.io.IOException -> "Can't reach YouTube. Check your connection and retry."
+        "format" in reason || "codec" in reason -> "No supported playback format was found for this device."
+        e is ContentNotAvailableException -> "This video is unavailable or has been removed."
+        else -> "Unable to start playback. Please retry."
+    }
+}
+
 /**
  * True when YouTube refuses to give this video to third-party apps (currently every
  * "Made for Kids" video, e.g. cartoons), as opposed to a network or decoder problem.

@@ -131,6 +131,14 @@ fun SettingsScreen() {
     var autoplay by remember { mutableStateOf(History.autoplay) }
     var captions by remember { mutableStateOf(History.captions) }
     var cleared by remember { mutableStateOf(false) }
+    var speed by remember { mutableStateOf(History.defaultSpeed) }
+    var seek by remember { mutableStateOf(History.seekSeconds) }
+    var resume by remember { mutableStateOf(History.resume) }
+    var audio by remember { mutableStateOf(History.audioLanguage) }
+    var codec by remember { mutableStateOf(History.codec) }
+    var pauseWatch by remember { mutableStateOf(History.pauseWatch) }
+    var pauseSearch by remember { mutableStateOf(History.pauseSearch) }
+    var confirm by remember { mutableStateOf("") }
 
     @Composable
     fun Setting(title: String, subtitle: String, content: @Composable () -> Unit) {
@@ -147,6 +155,8 @@ fun SettingsScreen() {
         verticalArrangement = Arrangement.spacedBy(28.dp),
     ) {
         item { SectionTitle("Settings") }
+        item { DisplaySettings() }
+        item { SectionTitle("Content") }
         item {
             Setting("Content region", "Explore and Home use ${options.country} for regional results.") {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -206,13 +216,34 @@ fun SettingsScreen() {
         item { PhonePageCard("Phone: send videos & import subscriptions", qrSize = 120.dp) }
         item { CastSettings() }
         item { UpdateSettings() }
+        item { SectionTitle("Playback") }
         item {
-            Setting("Video quality", "Highest quality to play by default") {
-                listOf(2160, 1440, 1080, 720, 480, 360).forEach { q ->
-                    Pill("${q}p", selected = q == quality, onClick = { quality = q; History.preferredQuality = q })
+            Setting("Video quality", "Auto uses screen size. Available formats depend on the video and player.") {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(listOf(0, 2160, 1440, 1080, 720, 480, 360, 240, 144)) { q ->
+                        Pill(if (q == 0) "Auto" else "${q}p", selected = q == quality, onClick = { quality = q; History.preferredQuality = q })
+                    }
                 }
             }
         }
+        item { Setting("Playback speed", "Default for new videos") {
+            listOf(.5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { s -> Pill("$s×", speed == s, { speed = s; History.defaultSpeed = s }) }
+        } }
+        item { Setting("Seek interval", "Skip forward or backward") {
+            listOf(5, 10, 15, 30).forEach { n -> Pill("${n}s", seek == n, { seek = n; History.seekSeconds = n }) }
+        } }
+        item { Setting("Resume playback", "Continue from saved positions") {
+            Pill("On", resume, { resume = true; History.resume = true })
+            Pill("Off", !resume, { resume = false; History.resume = false })
+        } }
+        item { Setting("Audio language", "Use the original if the selected language is unavailable") {
+            mapOf("Original" to "Original", "hi" to "Hindi", "en" to "English", "ta" to "Tamil", "te" to "Telugu").forEach { (code, label) ->
+                Pill(label, audio == code, { audio = code; History.audioLanguage = code })
+            }
+        } }
+        item { Setting("Video codec", "Preferred format at the selected resolution, when supported") {
+            listOf("Auto", "H.264", "VP9").forEach { name -> Pill(name, codec == name, { codec = name; History.codec = name }) }
+        } }
         item {
             Setting("SponsorBlock", "Automatically skip sponsors, self-promotion, intros and outros") {
                 Pill("On", sponsor, { sponsor = true; History.sponsorBlock = true })
@@ -232,12 +263,27 @@ fun SettingsScreen() {
             }
         }
         item {
-            Setting("Privacy", "Watch history and searches are stored only on this TV") {
-                Pill(if (cleared) "History cleared" else "Clear watch & search history", false, {
-                    History.clearHistory(); cleared = true
-                })
+            Setting("Privacy", if (History.guest) "Guest: watch and search history paused" else "Control local history for this profile") {
+                if (!History.guest) {
+                    Pill(if (pauseWatch) "Resume watch history" else "Pause watch history", pauseWatch, { pauseWatch = !pauseWatch; History.pauseWatch = pauseWatch })
+                    Pill(if (pauseSearch) "Resume search history" else "Pause search history", pauseSearch, { pauseSearch = !pauseSearch; History.pauseSearch = pauseSearch })
+                }
             }
         }
+        item { Setting("Clear activity", "Clearing watch history also clears resume positions and resets recommendations.") {
+            Pill(if (confirm == "watch") "Confirm deletion" else if (cleared) "History cleared" else "Clear watch history", false, {
+                if (confirm == "watch") { History.clearHistory(); cleared = true; confirm = "" } else confirm = "watch"
+            })
+            Pill(if (confirm == "search") "Confirm deletion" else "Clear search history", false, {
+                if (confirm == "search") { History.clearSearch(); confirm = "" } else confirm = "search"
+            })
+        } }
+        if (FeedSettings.blocked.isNotEmpty()) item { Setting("Hidden channels", "Select a channel to include it again") {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(FeedSettings.blocked.toList()) { key -> Pill(History.watched().firstOrNull { it.channelUrl == key }?.channel ?: key.substringAfterLast('/'), false, { FeedSettings.unblock(key) }) }
+            }
+        } }
+        item { Diagnostics() }
     }
 }
 
@@ -252,13 +298,17 @@ fun ChannelScreen(url: String) {
     var tab by remember { mutableStateOf<ChannelTab?>(null) }
     val tabContent = remember { mutableStateOf<Load<PagedList<Any>>>(Load.Loading) }
     var focusUrl by remember { mutableStateOf(FocusMemory.take("channel:$url")) }
+    var channelHome by remember { mutableStateOf(focusUrl == null) }
     val firstTab = remember { FocusRequester() }
 
     LaunchedEffect(url) {
         page = runCatching { YouTube.channel(url) }
             .fold({ Load.Ready(it) }, { Load.Failed(it.message ?: it.toString()) })
         (page as? Load.Ready)?.value?.let { p ->
-            tab = p.tabs.firstOrNull { it.name == FocusMemory.take("channel-tab:$url") } ?: p.tabs.firstOrNull()
+            val previous = FocusMemory.take("channel-tab:$url")
+            tab = p.tabs.firstOrNull { it.name == previous } ?: p.tabs.firstOrNull { it.name == "Videos" } ?: p.tabs.firstOrNull()
+            if (tab?.name != "Videos") channelHome = false
+            if (tab == null) tabContent.value = Load.Failed("No public videos or playlists")
         }
     }
     LaunchedEffect(tab) {
@@ -269,6 +319,9 @@ fun ChannelScreen(url: String) {
             { Load.Ready(PagedList(it) { x -> (x as? Video)?.url ?: (x as Playlist).url }) },
             { Load.Failed(it.message ?: it.toString()) },
         )
+    }
+    LaunchedEffect(tabContent.value, channelHome) {
+        if (tabContent.value is Load.Ready && channelHome) runCatching { firstTab.requestFocus() }
     }
 
     when (val p = page) {
@@ -295,7 +348,13 @@ fun ChannelScreen(url: String) {
                         )
                         Spacer(Modifier.width(18.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(c.channel.name, fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(c.channel.name, fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, false))
+                                if (c.verified) Icon(YtIcons.Verified, "Verified", tint = SubText, modifier = Modifier.padding(start = 8.dp).size(18.dp))
+                            }
+                            url.substringAfter("/@", "").substringBefore('/').substringBefore('?').takeIf { it.isNotBlank() }?.let {
+                                Text("@$it", color = SubText, fontSize = 13.sp)
+                            }
                             if (c.channel.subscribers >= 0) {
                                 Text("${formatCount(c.channel.subscribers)} subscribers", fontSize = 13.sp, color = SubText)
                             }
@@ -312,10 +371,13 @@ fun ChannelScreen(url: String) {
                         Modifier.padding(start = ContentStart).focusRestorer(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
+                        if (c.tabs.any { it.name == "Videos" }) Pill("Home", channelHome, {
+                            channelHome = true; tab = c.tabs.first { it.name == "Videos" }; focusUrl = null
+                        }, Modifier.focusRequester(firstTab))
                         c.tabs.forEachIndexed { i, t ->
                             Pill(
-                                t.name, selected = t == tab, onClick = { tab = t; focusUrl = null },
-                                modifier = if (i == 0) Modifier.focusRequester(firstTab) else Modifier,
+                                t.name, selected = !channelHome && t == tab, onClick = { channelHome = false; tab = t; focusUrl = null },
+                                modifier = if (i == 0 && c.tabs.none { it.name == "Videos" }) Modifier.focusRequester(firstTab) else Modifier,
                             )
                         }
                     }
@@ -328,7 +390,11 @@ fun ChannelScreen(url: String) {
                         val videos = list.items.filterIsInstance<Video>()
                         val playlists = list.items.filterIsInstance<Playlist>()
                         val t = tab
-                        if (playlists.isNotEmpty()) {
+                        if (channelHome && t?.name == "Videos" && videos.isNotEmpty()) {
+                            item("latest") { Shelf("Latest uploads", videos, { nav.open(it, videos) }) }
+                            val popular = videos.filter { it.views >= 0 }.sortedByDescending { it.views }
+                            if (popular.isNotEmpty()) item("popular") { Shelf("Popular among recent uploads", popular, { nav.open(it, popular) }) }
+                        } else if (playlists.isNotEmpty()) {
                             playlistGrid(playlists, { nav.playlist(it.url) }, keyPrefix = "cpl-${t?.name}-")
                         } else {
                             videoGrid(

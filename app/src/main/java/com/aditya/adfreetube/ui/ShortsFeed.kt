@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.aditya.adfreetube.data.Video
 import com.aditya.adfreetube.data.YouTube
+import com.aditya.adfreetube.data.FeedSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -24,7 +25,8 @@ class ShortsFeed(initial: List<Video> = emptyList()) {
         unavailable = false
         scope.launch {
             try {
-                val next = pager.next()
+                val profile = FeedSettings.snapshot()
+                val next = profile.rank(pager.next())
                 when {
                     next.isNotEmpty() -> items.addAll(next)
                     items.size > 1 -> {

@@ -22,6 +22,7 @@ data class Profile(val id: String, val name: String, val color: Long) {
 }
 
 object Profiles {
+    val guest = Profile("guest", "Guest", 0xFF455A64)
     val COLORS = listOf(0xFFFF3030, 0xFF2D9CDB, 0xFF27AE60, 0xFFF2994A, 0xFF9B51E0, 0xFFEB5797, 0xFF00B8A9, 0xFFF2C94C)
 
     private lateinit var store: SharedPreferences
@@ -30,6 +31,7 @@ object Profiles {
         private set
 
     fun init(context: Context) {
+        context.deleteSharedPreferences(guest.prefsName)
         store = context.getSharedPreferences("profiles", Context.MODE_PRIVATE)
         val arr = JSONArray(store.getString("list", "[]"))
         all.clear()
@@ -48,8 +50,9 @@ object Profiles {
     val askOnStart get() = all.size > 1
 
     fun select(context: Context, p: Profile) {
+        if (current == guest || p == guest) context.deleteSharedPreferences(guest.prefsName)
         current = p
-        store.edit().putString("current", p.id).apply()
+        if (p != guest) store.edit().putString("current", p.id).apply()
         History.switchTo(context, p.prefsName)
     }
 

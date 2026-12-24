@@ -65,6 +65,8 @@ enum class Tab(val label: String, val icon: ImageVector) {
     Live("Live", YtIcons.Live),
     Movies("Movies & TV", YtIcons.Movies),
     Gaming("Gaming", YtIcons.Gaming),
+    News("News", YtIcons.News),
+    Sports("Sports", YtIcons.Sports),
     Podcasts("Podcasts", YtIcons.Mic),
     History("History", YtIcons.History),
     WatchLater("Watch later", YtIcons.WatchLater),
@@ -73,7 +75,7 @@ enum class Tab(val label: String, val icon: ImageVector) {
     Settings("Settings", Icons.Default.Settings),
 }
 
-private val MAIN = listOf(Tab.Search, Tab.Home, Tab.Shorts, Tab.Explore, Tab.Subscriptions)
+private val MAIN = listOf(Tab.Search, Tab.Home, Tab.Shorts, Tab.Explore, Tab.Music, Tab.Gaming, Tab.News, Tab.Sports, Tab.Subscriptions)
 private val YOU = listOf(Tab.You, Tab.Library, Tab.History, Tab.WatchLater, Tab.Playlists)
 
 /**
@@ -90,7 +92,10 @@ fun NavRail(
     onRight: () -> Unit,
     onProfile: () -> Unit,
 ) {
-    val width = animateDpAsState(if (expanded) RailWidth else 58.dp, label = "navigation width").value
+    val display = LocalAppearance.current
+    val showLabels = display.sidebar == "Expanded" || (expanded && display.sidebar != "Icons")
+    val width = animateDpAsState(if (showLabels) RailWidth else 58.dp,
+        animationSpec = androidx.compose.animation.core.tween(if (display.animate) 170 else 0), label = "navigation width").value
     val labels = width > 156.dp
     LaunchedEffect(expanded) {
         if (expanded && selected != null) selectedRequester.requestFocus()
@@ -99,7 +104,7 @@ fun NavRail(
         Modifier
             .fillMaxHeight()
             .width(width)
-            .background(Bg)
+            .background(LocalTvBackground.current)
             .onFocusChanged { onRailFocus(it.hasFocus) }
             .focusProperties { enter = { selectedRequester } }
             .focusGroup()
@@ -149,7 +154,7 @@ private fun RailItem(tab: Tab, isSelected: Boolean, selectedRequester: FocusRequ
         onClick = { onSelect(tab) },
         modifier = Modifier
             .fillMaxWidth()
-            .height(38.dp)
+            .height(31.dp)
             .then(if (isSelected) Modifier.focusRequester(selectedRequester) else Modifier),
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
         colors = ClickableSurfaceDefaults.colors(
@@ -178,12 +183,12 @@ fun BrandLogo(modifier: Modifier = Modifier, label: String? = null) {
             Text("Shorts", color = BrandText, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             return@Row
         }
-        Image(painterResource(R.drawable.logo_mark), "Sharma’s Tube", modifier = Modifier.size(32.dp))
+        Image(painterResource(R.drawable.logo_mark), "Mera Youtube", modifier = Modifier.size(34.dp))
         Spacer(Modifier.width(8.dp))
         Text(
             buildAnnotatedString {
-                withStyle(SpanStyle(color = BrandText)) { append("Sharma’s") }
-                withStyle(SpanStyle(color = BrandRed)) { append(" Tube") }
+                withStyle(SpanStyle(color = BrandText)) { append("Mera") }
+                withStyle(SpanStyle(color = Color(0xFFFF541C))) { append(" Youtube") }
             },
             fontSize = 20.sp, fontWeight = FontWeight.Bold,
         )

@@ -54,6 +54,8 @@ import com.aditya.adfreetube.data.Playlist
 import com.aditya.adfreetube.data.Video
 import com.aditya.adfreetube.data.YouTube
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ensureActive
+import androidx.compose.foundation.lazy.LazyListState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -67,7 +69,16 @@ class SearchState(val scope: CoroutineScope) {
     var results by mutableStateOf<Load<SearchResultsState>?>(null)
     var suggestions by mutableStateOf<List<String>>(emptyList())
     var lastOpened by mutableStateOf<String?>(null)
+    var filter by mutableStateOf("All")
+    val list = LazyListState()
     private var job: Job? = null
+    fun clearResults() {
+        job?.cancel()
+        shown = ""
+        results = null
+        suggestions = emptyList()
+        lastOpened = null
+    }
 
     /** Loads results for [q]. [save] = add to recent searches (explicit search, not live typing). */
     fun run(q: String, save: Boolean = true) {
@@ -80,7 +91,10 @@ class SearchState(val scope: CoroutineScope) {
         lastOpened = null
         job?.cancel()
         job = scope.launch {
-            results = runCatching { YouTube.searchAll(query) }.fold(
+            val result = runCatching { kotlinx.coroutines.withTimeout(30000) { YouTube.searchAll(query) } }
+            ensureActive()
+            if (query != this@SearchState.query.trim()) return@launch
+            results = result.fold(
                 { Load.Ready(SearchResultsState(PagedList(it.videos) { v -> v.url }, it.channels, it.playlists)) },
                 { Load.Failed(it.message ?: it.toString()) },
             )
@@ -119,15 +133,18 @@ fun SearchScreen(state: SearchState) {
     // Suggestions + live results while typing, like YouTube TV.
     LaunchedEffect(state.query) {
         val q = state.query.trim()
-        if (q.isEmpty()) {
-            state.suggestions = emptyList()
+        if (q.isEmpty() || q.length < 2 && q != state.shown) {
+            state.clearResults()
             return@LaunchedEffect
         }
         delay(250)
-        state.suggestions = YouTube.suggestions(q).take(8)
-        if (q.length < 2) return@LaunchedEffect
-        delay(700)
-        state.run(q, save = false)
+        launch {
+            val result = kotlinx.coroutines.withTimeoutOrNull(6000) { YouTube.suggestions(q) }.orEmpty()
+            ensureActive()
+            state.suggestions = result.distinct().take(8)
+        }
+        delay(350)
+        if (q.length >= 2) state.run(q, save = false)
     }
 
     LaunchedEffect(Unit) {
@@ -143,7 +160,8 @@ fun SearchScreen(state: SearchState) {
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 val c = e.utf16CodePoint
                 when {
-                    c in 32..126 && c.toChar().let { it.isLetterOrDigit() || it == ' ' } -> { type(c.toChar().lowercase()); true }
+                    c in 32..65535 && !c.toChar().isISOControl() -> { type(c.toChar().toString()); true }
+                    e.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_ENTER && e.nativeKeyEvent.device?.keyboardType == android.view.InputDevice.KEYBOARD_TYPE_ALPHABETIC -> { submit(); true }
                     e.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DEL -> { state.query = state.query.dropLast(1); true }
                     else -> false
                 }
@@ -201,7 +219,7 @@ fun SearchScreen(state: SearchState) {
 
         // ---------------- Suggestions + results
         val chips = state.suggestions.ifEmpty { if (state.query.isBlank()) recent else emptyList() }
-        val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+        val listState = state.list
         // New results start at the top (suggestions visible), unless we're returning from a video.
         LaunchedEffect(state.shown, state.results is Load.Ready) {
             if (state.lastOpened == null) listState.scrollToItem(0)
@@ -225,6 +243,12 @@ fun SearchScreen(state: SearchState) {
                     }
                 }
             }
+            if (state.query.isBlank() && recent.isNotEmpty()) item("recent-edit") {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item { Pill("Clear all searches", false, { History.clearSearch(); recent = emptyList() }) }
+                    items(recent) { q -> Pill("Remove: ${q.take(32)}", false, { History.clearSearch(q); recent = History.recentSearches() }) }
+                }
+            }
 
             when (val r = state.results) {
                 null -> item("hint") {
@@ -233,38 +257,63 @@ fun SearchScreen(state: SearchState) {
                     }
                 }
                 Load.Loading -> item("loading") { Box(Modifier.fillMaxWidth().height(260.dp)) { Spinner(Modifier.fillMaxSize()) } }
-                is Load.Failed -> item("failed") { Text("Search failed: ${r.message}", color = SubText) }
+                is Load.Failed -> item("failed") { FeedRetry("Search unavailable") { state.run(state.query, false) } }
                 is Load.Ready -> {
                     val res = r.value
+                    val filter = state.filter
+                    val videos = res.videos.items.filter { v -> when (filter) {
+                        "Videos" -> !v.isShort && !v.isLive
+                        "Shorts" -> v.isShort
+                        "Live" -> v.isLive
+                        "Under 4 min" -> v.durationSec in 1..239
+                        "Over 20 min" -> v.durationSec > 1200
+                        "Today" -> v.uploadedAt?.let { System.currentTimeMillis() - it in 0..86_400_000L } == true
+                        "This week" -> v.uploadedAt?.let { System.currentTimeMillis() - it in 0..604_800_000L } == true
+                        else -> true
+                    } }
+                    item("types") {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(listOf("All", "Videos", "Shorts", "Live", "Channels", "Playlists", "Today", "This week", "Under 4 min", "Over 20 min")) { f ->
+                                Pill(f, f == filter, { state.filter = f })
+                            }
+                        }
+                    }
                     val extras = buildMap<Int, @Composable () -> Unit> {
-                        if (res.channels.isNotEmpty()) put(0) {
+                        if (res.channels.isNotEmpty() && filter in listOf("All", "Channels")) put(0) {
                             ResultShelf("Channels", res.channels, key = { it.url }) { ch ->
                                 ChannelBubble(ch, onClick = { nav.channel(ch.url) }, showSubs = true)
                             }
                         }
-                        if (res.playlists.isNotEmpty()) put(2) {
+                        if (res.playlists.isNotEmpty() && filter in listOf("All", "Playlists")) put(2) {
                             ResultShelf("Playlists", res.playlists, key = { it.url }) { p ->
                                 PlaylistCard(p, onClick = { nav.playlist(p.url) }, width = 170.dp)
                             }
                         }
                     }
-                    videoGrid(
-                        res.videos.items,
+                    if (filter == "Channels" || filter == "Playlists" || videos.isEmpty()) {
+                        extras.values.forEach { content -> item { content() } }
+                        if (extras.isEmpty()) item { Text("No matching results", color = SubText) }
+                    } else videoGrid(
+                        videos,
                         onOpen = {
                             History.addSearch(state.shown)
                             state.lastOpened = it.url
-                            nav.open(it, res.videos.items)
+                            nav.open(it, videos)
                         },
                         focusUrl = state.lastOpened,
                         onFocusConsumed = { state.lastOpened = null },
                         onNearEnd = { res.videos.loadMore(state.scope) },
                         loadingMore = res.videos.loading,
-                        keyPrefix = "search-${state.shown}-",
+                        keyPrefix = "search-${state.shown}-$filter-",
                         columns = 3,
                         cardWidth = 160.dp,
                         start = 0.dp,
                         insertAfterRow = extras,
                     )
+                    if (filter == "All" && videos.isNotEmpty() && videos.size <= 6) extras[2]?.let { content -> item { content() } }
+                    if (filter !in listOf("Channels", "Playlists") && res.videos.hasMore && (videos.isEmpty() || res.videos.failed || filter != "All")) {
+                        item { Pill(if (res.videos.loading) "Loading…" else "Load more results", false, { res.videos.loadMore(state.scope) }) }
+                    }
                 }
             }
         }

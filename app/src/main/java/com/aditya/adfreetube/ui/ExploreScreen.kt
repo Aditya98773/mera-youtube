@@ -51,6 +51,7 @@ fun FeedRetry(message: String, retry: () -> Unit) {
 
 internal class Sections {
     var category by mutableStateOf("Popular")
+    var channel by mutableStateOf<Channel?>(null)
     val pages = mutableMapOf<String, Section>()
 }
 
@@ -105,6 +106,7 @@ fun ExploreScreen(section: String? = null) {
     val feed = LocalFeed.current
     val opts = FeedSettings.options
     val subs = History.subscriptions.toList()
+    val selected = sections.channel?.takeIf { subscriptions && it in subs }
     val key = if (subscriptions) "subs:${subs.map { it.url }.hashCode()}" else category
     val model = sections.pages.getOrPut(key) { Section() }
     val scope = rememberCoroutineScope()
@@ -131,8 +133,17 @@ fun ExploreScreen(section: String? = null) {
                     }, false, retry)
                 }
             if (subscriptions) {
+                val activity = model.page?.items.orEmpty().groupBy { it.channelUrl }.mapValues { (_, videos) -> videos.maxOf { it.uploadedAt ?: 0L } }
+                val channels = remember(model.page, subs) { subs.sortedByDescending { activity[it.url] ?: 0L } }
                 LazyRow(contentPadding = PaddingValues(horizontal = ContentStart), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(subs, key = { it.url }) { c -> ChannelBubble(c, { nav.channel(c.url) }) }
+                    items(channels, key = { it.url }) { c -> ChannelBubble(c, { sections.channel = c; model.list.requestScrollToItem(0) }) }
+                }
+                Row(Modifier.padding(start = ContentStart), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Pill("All uploads", selected == null, { sections.channel = null; model.list.requestScrollToItem(0) })
+                    if (selected != null) {
+                        Pill("Open ${selected.name.take(24)}", false, { nav.channel(selected.url) })
+                        SubscribeButton(selected)
+                    }
                 }
             }
             if (section == null) {
@@ -152,9 +163,11 @@ fun ExploreScreen(section: String? = null) {
             if (model.failed) item("error") { FeedRetry(if (page == null) "No results available" else "Showing saved videos", retry) }
             if (page == null && !model.failed) item("loading") { FeedSkeleton() }
             if (page != null) {
-                videoGrid(page.items, onOpen = { v -> model.focus = v.url; nav.open(v, page.items) },
+                val shown = if (selected == null) page.items else page.items.filter { it.channelUrl == selected.url || it.channel == selected.name }
+                videoGrid(shown, onOpen = { v -> model.focus = v.url; nav.open(v, shown) },
                     focusUrl = focus, onFocusConsumed = { focus = null; model.focus = null },
                     keyPrefix = category, shorts = category == "Shorts", onNearEnd = { page.loadMore(scope) }, loadingMore = page.loading)
+                if (selected != null && page.hasMore && shown.isEmpty()) item { Pill("Load older uploads", false, { page.loadMore(scope) }) }
                 if (page.failed) item("moreRetry") { FeedRetry("Unable to load more") { page.loadMore(scope) } }
             }
         }

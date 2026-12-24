@@ -78,6 +78,8 @@ import coil.compose.AsyncImage
 import com.aditya.adfreetube.data.Channel
 import com.aditya.adfreetube.data.History
 import com.aditya.adfreetube.data.Video
+import com.aditya.adfreetube.data.feedId
+import com.aditya.adfreetube.data.FeedSettings
 import com.aditya.adfreetube.data.YouTube
 import com.aditya.adfreetube.data.best
 import com.aditya.adfreetube.data.formatCount
@@ -109,6 +111,8 @@ fun ShortsPlayer(feed: ShortsFeed, startIndex: Int, onExit: () -> Unit) {
     var retriedFor by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val current = list.getOrNull(index)
+    var discussion by remember(index) { mutableStateOf(false) }
+    if (current != null && discussion) Discussion(current.url) { discussion = false }
     var pendingDown by remember { mutableStateOf(false) }
 
     // Load a batch before the last few Shorts. A Down press at the edge is honoured
@@ -233,7 +237,7 @@ fun ShortsPlayer(feed: ShortsFeed, startIndex: Int, onExit: () -> Unit) {
 
     if (embedded && current != null) {
         BackHandler(onBack = onExit)
-        EmbeddedPlayer(current.url, onStep = ::go, onExit = onExit)
+        EmbeddedPlayer(current.url, onStep = ::go, video = current, onExit = onExit)
         return
     }
 
@@ -280,13 +284,14 @@ fun ShortsPlayer(feed: ShortsFeed, startIndex: Int, onExit: () -> Unit) {
         ) {
             AndroidView(
                 factory = { ctx ->
-                    PlayerView(ctx).apply {
+                    // A separate hardware Surface can disappear behind the clipped Compose card.
+                    (android.view.LayoutInflater.from(ctx).inflate(com.aditya.adfreetube.R.layout.short_video, null) as PlayerView).apply {
                         layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                         this.player = player
                         useController = false
                         isFocusable = false
                         keepScreenOn = true
-                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                         setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
                     }
                 },
@@ -337,7 +342,7 @@ fun ShortsPlayer(feed: ShortsFeed, startIndex: Int, onExit: () -> Unit) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     AsyncImage(channel.avatar, null, contentScale = ContentScale.Crop, modifier = Modifier.size(36.dp).clip(CircleShape).background(Chip))
                     Spacer(Modifier.width(10.dp))
-                    Text("@" + channel.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(channel.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Text(si?.name ?: v.title, color = Color.White, fontSize = 16.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 val views = formatViews(si?.viewCount ?: v.views)
@@ -354,6 +359,10 @@ fun ShortsPlayer(feed: ShortsFeed, startIndex: Int, onExit: () -> Unit) {
                         SubscribeButton(channel)
                         ShortAction(null, "Channel") { nav.channel(channel.url) }
                     }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ShortAction(YtIcons.ThumbDown, "Dislike", v.feedId in FeedSettings.disliked) { FeedSettings.dislike(v) }
+                    ShortAction(YtIcons.Comment, "Comments") { discussion = true }
                 }
                 Text("↑ ↓ to swipe   •   OK to pause   •   → for buttons", color = Color(0x88FFFFFF), fontSize = 11.sp, modifier = Modifier.padding(top = 12.dp))
             }

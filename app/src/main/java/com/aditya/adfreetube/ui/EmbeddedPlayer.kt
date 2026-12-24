@@ -26,7 +26,7 @@ import com.aditya.adfreetube.remote.PhoneServer
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 internal fun EmbeddedPlayer(url: String, startMs: Long = 0, onStep: ((Int) -> Unit)? = null,
-    video: Video? = null, choices: List<Video> = emptyList(), onPick: (Video) -> Unit = {}, onExit: () -> Unit) {
+    video: Video? = null, choices: List<Video> = emptyList(), onPick: (Video) -> Unit = {}, onExit: () -> Unit, queued: Boolean = false) {
     val id = PhoneServer.videoId(url)
     if (id == null || !id.matches(Regex("[A-Za-z0-9_-]{11}"))) {
         CenterMessage("Invalid video link. Press Back to return.")
@@ -42,6 +42,8 @@ internal fun EmbeddedPlayer(url: String, startMs: Long = 0, onStep: ((Int) -> Un
         val dialog = ComponentDialog(context, android.R.style.Theme_Material_NoActionBar_Fullscreen)
         dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED)
         val web = WebView(context)
+        val seek = History.seekSeconds
+        val shorts = onStep != null
         val controls = EmbeddedControls(web, video, choices) { pick.value(it) }
         val layout = FrameLayout(context).apply {
             setBackgroundColor(android.graphics.Color.BLACK)
@@ -86,7 +88,7 @@ internal fun EmbeddedPlayer(url: String, startMs: Long = 0, onStep: ((Int) -> Un
                     } else if (state == 0 && !advanced && recorded && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
                         advanced = true
                         History.savePosition(url, duration * 1000, duration * 1000)
-                        if (History.autoplay && controls.visibility != View.VISIBLE) choices.firstOrNull()?.let { pick.value(it) }
+                        if ((queued || History.autoplay) && controls.visibility != View.VISIBLE) choices.firstOrNull()?.let { pick.value(it) }
                     }
                 }
                 web.postDelayed(this, 5000)
@@ -123,8 +125,12 @@ internal fun EmbeddedPlayer(url: String, startMs: Long = 0, onStep: ((Int) -> Un
                             "p.getPlayerState()===1?p.pauseVideo():p.playVideo()"
                         KeyEvent.KEYCODE_MEDIA_PLAY -> "p.playVideo()"
                         KeyEvent.KEYCODE_MEDIA_PAUSE -> "p.pauseVideo()"
-                        KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> "p.seekTo(Math.max(0,p.getCurrentTime()-10),true)"
-                        KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> "p.seekTo(p.getCurrentTime()+10,true)"
+                        KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> "p.seekTo(Math.max(0,p.getCurrentTime()-$seek),true)"
+                        KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> "p.seekTo(p.getCurrentTime()+$seek,true)"
+                        KeyEvent.KEYCODE_MEDIA_NEXT -> {
+                            if (event.action == KeyEvent.ACTION_UP) step.value?.invoke(1) ?: choices.firstOrNull()?.let { pick.value(it) }
+                            return@setOnKeyListener true
+                        }
                         KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
                             val move = step.value
                             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
@@ -149,9 +155,11 @@ internal fun EmbeddedPlayer(url: String, startMs: Long = 0, onStep: ((Int) -> Un
                     function failed(){document.getElementById('video').textContent='Could not load YouTube. Press Back to return.'}
                     function onYouTubeIframeAPIReady(){
                       window.player=new YT.Player('video',{videoId:'$id',
-                        playerVars:{origin:'$origin',playsinline:1,controls:1,autoplay:1,start:${startMs.coerceAtLeast(0)/1000}},
-                        events:{onReady:function(e){e.target.playVideo()}}});
+                        playerVars:{origin:'$origin',playsinline:1,controls:1,autoplay:1,start:${startMs.coerceAtLeast(0)/1000},
+                          loop:${if (shorts) 1 else 0},${if (shorts) "playlist:'$id'," else ""}cc_load_policy:${if (History.captions) 1 else 0}},
+                        events:{onReady:function(e){e.target.setPlaybackRate(${History.defaultSpeed});e.target.playVideo()}}});
                     }
+                    setTimeout(function(){if(!window.player?.getPlayerState)failed()},25000);
                     </script><script src="https://www.youtube.com/iframe_api" onerror="failed()"></script>"""
                 loadDataWithBaseURL("$origin/", html, "text/html", "UTF-8", null)
                 post { requestFocus() }
