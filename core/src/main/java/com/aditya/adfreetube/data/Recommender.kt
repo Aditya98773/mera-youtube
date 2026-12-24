@@ -16,10 +16,10 @@ import kotlinx.coroutines.withContext
 object Recommender {
     private var cache: Triple<Int, Long, List<Video>>? = null
 
-    suspend fun recommended(): List<Video> = withContext(Work) {
+    suspend fun recommended(refresh: Boolean, uploads: suspend () -> List<Video>): List<Video> = withContext(Work) {
         val gen = History.generation
         // Kept for 3 hours: fewer requests means YouTube is less likely to show its bot check.
-        cache?.let { (g, at, list) -> if (g == gen && System.currentTimeMillis() - at < 3 * 60 * 60_000) return@withContext list }
+        if (!refresh) cache?.let { (g, at, list) -> if (g == gen && System.currentTimeMillis() - at < 3 * 60 * 60_000) return@withContext list }
 
         val history = History.watched().filterNot { it.isShort }
         val watchedUrls = History.watched().map { it.url }.toHashSet()
@@ -48,7 +48,7 @@ object Recommender {
                 }
             }
             val subs = if (subscribed.isNotEmpty()) async {
-                runCatching { YouTube.subscriptionFeed(limitChannels = 25) }.getOrDefault(emptyList())
+                uploads()
                     .take(30).forEach { v ->
                         val ageDays = v.uploadedAt?.let { (System.currentTimeMillis() - it) / 86_400_000.0 } ?: 14.0
                         synchronized(scores) { add(v, (2.5 - ageDays * 0.15).coerceAtLeast(0.3)) }
@@ -72,7 +72,7 @@ object Recommender {
             // Searches for the channels you watch most, then trending.
             val topChannels = channelWatches.entries.sortedByDescending { it.value }.take(2).mapNotNull { e -> history.firstOrNull { (it.channelUrl ?: it.channel) == e.key }?.channel }
             val extra = (topChannels.map { q -> runCatching { YouTube.search(q).items }.getOrDefault(emptyList()) } +
-                listOf(runCatching { YouTube.explore("Trending").items }.getOrDefault(emptyList()))).flatten()
+                listOf(runCatching { YouTube.explore("Trending", refresh).items }.getOrDefault(emptyList()))).flatten()
             ranked = ranked + extra.filter { it.url !in watchedUrls && it.url !in byUrl && !it.isShort }.distinctBy { it.url }
         }
         val result = spreadChannels(ranked)

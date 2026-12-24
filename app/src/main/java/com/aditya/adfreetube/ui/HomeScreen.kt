@@ -104,15 +104,17 @@ class HomeModel(val scope: CoroutineScope) {
     var firstUrl: String? = null
 
     fun refresh() {
+        job?.cancel()
+        pendingFocus = null
+        list.requestScrollToItem(0)
         rows = Load.Loading
         featured = null
         userMoved = false
         firstUrl = null
-        job?.cancel()
         job = scope.launch {
             var first = true
             runCatching {
-                YouTube.homeRows().collect { list ->
+                YouTube.homeRows(refresh = true).collect { list ->
                     rows = Load.Ready(list)
                     val v = list.first().videos.first()
                     // A row that belongs higher up (e.g. Recommended) arrived later: show it and focus its first video.
@@ -124,7 +126,10 @@ class HomeModel(val scope: CoroutineScope) {
                     }
                     first = false
                 }
-            }.onFailure { rows = Load.Failed(it.message ?: it.toString()) }
+            }.onFailure {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                rows = Load.Failed(it.message ?: it.toString())
+            }
             if (rows is Load.Loading) rows = Load.Failed("No videos could be loaded. Check your internet connection.")
         }
     }

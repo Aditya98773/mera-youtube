@@ -139,28 +139,33 @@ object YouTube {
      * Home rows, YouTube-style. Every row loads in parallel and the list is re-emitted as each one
      * arrives (in a fixed order), so the first rows show up in a couple of seconds.
      */
-    fun homeRows(): Flow<List<VideoRow>> = channelFlow {
+    fun homeRows(refresh: Boolean = false): Flow<List<VideoRow>> = channelFlow {
         val history = History.watched()
         val sources = mutableListOf<suspend () -> VideoRow?>()
 
         val unfinished = history.filter { !it.isShort && (History.progress[it.url] ?: 0f) in 0.01f..0.95f }
-        sources += { VideoRow(RECOMMENDED, Recommender.recommended().take(40)) }
-        sources += { VideoRow("Shorts", shortsFeed().take(20), shorts = true) }
+        // Both shelves need the same uploads. Fetch each channel only once per refresh.
+        val uploads = async(Work) {
+            if (History.subscriptions.isEmpty()) return@async emptyList<Video>()
+            runCatching { subscriptionFeed(limitChannels = 25, refresh = refresh) }.getOrDefault(emptyList())
+        }
+        sources += { VideoRow(RECOMMENDED, Recommender.recommended(refresh) { uploads.await() }.take(40)) }
+        sources += { VideoRow("Shorts", shortsFeed(refresh).take(20), shorts = true) }
         if (unfinished.isNotEmpty()) sources += { VideoRow(CONTINUE_WATCHING, unfinished) }
         if (History.subscriptions.isNotEmpty()) {
-            sources += { VideoRow("Latest from your subscriptions", subscriptionFeed(limitChannels = 25).take(30)) }
+            sources += { VideoRow("Latest from your subscriptions", uploads.await().take(30)) }
         }
         val longHistory = history.filterNot { it.isShort }.distinctBy { it.channel }
         if (!botCheckActive) longHistory.take(2).forEach { v ->
             sources += { VideoRow("Because you watched ${v.title}", stream(v.url).relatedItems.toVideos()) }
         }
-        sources += { VideoRow("Trending music", explore("Music").items) }
+        sources += { VideoRow("Trending music", explore("Music", refresh).items) }
         if (History.watchLater.items.isNotEmpty()) sources += { VideoRow("Watch later", History.watchLater.items.toList()) }
         History.recentSearches().take(2).ifEmpty { DEFAULT_TOPICS.take(2) }.forEach { q ->
             sources += { VideoRow(q.replaceFirstChar { it.uppercase() }, search(q).items) }
         }
-        sources += { VideoRow("Trending in gaming", explore("Gaming").items) }
-        sources += { VideoRow("Live now", explore("Live").items) }
+        sources += { VideoRow("Trending in gaming", explore("Gaming", refresh).items) }
+        sources += { VideoRow("Live now", explore("Live", refresh).items) }
 
         val results = arrayOfNulls<VideoRow>(sources.size)
         val lock = Mutex()
@@ -178,8 +183,8 @@ object YouTube {
     private val exploreCache = mutableMapOf<String, Pair<Long, Paged<Video>>>()
 
     /** Explore tab categories (India, Hindi + English). Cached for 20 minutes. */
-    suspend fun explore(category: String): Paged<Video> = withContext(Work) {
-        exploreCache[category]?.let { (at, page) -> if (System.currentTimeMillis() - at < 20 * 60_000) return@withContext page }
+    suspend fun explore(category: String, refresh: Boolean = false): Paged<Video> = withContext(Work) {
+        if (!refresh) exploreCache[category]?.let { (at, page) -> if (System.currentTimeMillis() - at < 20 * 60_000) return@withContext page }
         val page = when (category) {
             "Trending" -> search("trending india today")
             "Music" -> search("new hindi songs")
@@ -306,9 +311,9 @@ object YouTube {
 
     /** Items of a channel tab: [Video]s for videos/shorts/live, [Playlist]s for playlists. */
     @Suppress("UNCHECKED_CAST")
-    suspend fun channelTab(page: ChannelPage, tab: ChannelTab): Paged<Any> {
+    suspend fun channelTab(page: ChannelPage, tab: ChannelTab, refresh: Boolean = false): Paged<Any> {
         val key = page.channel.url + "#" + tab.name
-        tabCache[key]?.let { return it }
+        if (!refresh) tabCache[key]?.let { return it }
         return withContext(Work) {
             val info = ChannelTabInfo.getInfo(service, tab.handler)
             val shorts = tab.name == "Shorts"
@@ -358,10 +363,10 @@ object YouTube {
     private var feedCache: Triple<List<String>, Long, List<Video>>? = null
 
     /** Newest uploads from subscribed channels, via their lightweight RSS feeds. Cached for 10 minutes. */
-    suspend fun subscriptionFeed(limitChannels: Int = Int.MAX_VALUE): List<Video> = withContext(Work) {
+    suspend fun subscriptionFeed(limitChannels: Int = Int.MAX_VALUE, refresh: Boolean = false): List<Video> = withContext(Work) {
         val channels = History.subscriptions.take(limitChannels).toList()
         val key = channels.map { it.url }
-        feedCache?.let { (k, at, videos) ->
+        if (!refresh) feedCache?.let { (k, at, videos) ->
             if (k == key && System.currentTimeMillis() - at < 10 * 60_000) return@withContext videos
         }
         val gate = Semaphore(6)
@@ -388,8 +393,8 @@ object YouTube {
      * Shorts mixed from the Shorts tabs of your subscriptions, channels you watched, and a few popular channels.
      * (YouTube search doesn't return Shorts, but channel Shorts tabs do.)
      */
-    suspend fun shortsFeed(): List<Video> = withContext(Work) {
-        shortsCache?.let { (at, list) -> if (System.currentTimeMillis() - at < 15 * 60_000) return@withContext list }
+    suspend fun shortsFeed(refresh: Boolean = false): List<Video> = withContext(Work) {
+        if (!refresh) shortsCache?.let { (at, list) -> if (System.currentTimeMillis() - at < 15 * 60_000) return@withContext list }
         val channels = (
             History.subscriptions.map { it.url } +
                 History.watched().mapNotNull { it.channelUrl } +
@@ -403,7 +408,7 @@ object YouTube {
                         runCatching {
                             val page = channel(url)
                             val tab = page.tabs.firstOrNull { it.name == "Shorts" } ?: return@runCatching emptyList()
-                            channelTab(page, tab).items.filterIsInstance<Video>().take(12)
+                            channelTab(page, tab, refresh).items.filterIsInstance<Video>().take(12)
                         }.getOrDefault(emptyList())
                     }
                 }

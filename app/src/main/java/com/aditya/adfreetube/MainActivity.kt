@@ -102,6 +102,7 @@ sealed interface Screen {
 }
 
 class MainActivity : ComponentActivity() {
+    private var opening by mutableStateOf(0)
     private val stack = mutableStateListOf<Screen>(Screen.Main).apply {
         // "Who's watching?" first when there's more than one profile.
         if (com.aditya.adfreetube.data.Profiles.askOnStart) add(Screen.Profiles)
@@ -194,7 +195,7 @@ class MainActivity : ComponentActivity() {
                         .onFocusChanged { anythingFocused = it.hasFocus }
                         .focusGroup()
                 ) {
-                    App(stack, onRecover = { recoverFocus = it })
+                    App(stack, opening, onRecover = { recoverFocus = it })
                 }
             }
         }
@@ -202,6 +203,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        opening++
         com.aditya.adfreetube.remote.PhoneServer.start(this)
         com.aditya.adfreetube.remote.Lounge.start()
         com.aditya.adfreetube.data.YouTube.fillMissingAvatars()
@@ -215,6 +217,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        // A launcher click can reuse the existing singleTask activity without a new onStart.
+        if (intent.action == Intent.ACTION_MAIN && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) opening++
         handleIntent(intent)
     }
 
@@ -231,7 +235,7 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalFoundationApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
-private fun App(stack: MutableList<Screen>, onRecover: (() -> Unit) -> Unit) {
+private fun App(stack: MutableList<Screen>, opening: Int, onRecover: (() -> Unit) -> Unit) {
     val scope = rememberCoroutineScope()
     val home = remember { HomeModel(scope) }
     val search = remember { SearchState(scope) }
@@ -247,8 +251,8 @@ private fun App(stack: MutableList<Screen>, onRecover: (() -> Unit) -> Unit) {
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     LaunchedEffect(Unit) { com.aditya.adfreetube.update.Updater.dailyCheck(appContext) }
 
-    // Reload Home whenever the profile changes (and on first start).
-    LaunchedEffect(History.generation) { home.refresh() }
+    // Navigation back from a player stays in this activity and preserves the browsing position.
+    LaunchedEffect(opening, History.generation) { if (opening > 0) home.refresh() }
     onRecover {
         if (stack.last() == Screen.Main) runCatching { railRequester.requestFocus() }
         else focusManager.moveFocus(FocusDirection.Enter).let { if (!it) focusManager.moveFocus(FocusDirection.Next) }
@@ -322,7 +326,7 @@ private fun App(stack: MutableList<Screen>, onRecover: (() -> Unit) -> Unit) {
                         NavRail(
                             selected = tab,
                             onSelect = {
-                                if (it == Tab.Home && tab == Tab.Home) home.refresh()
+                                if (it == Tab.Home) home.refresh()
                                 tab = it
                             },
                             selectedRequester = railRequester,
